@@ -631,6 +631,11 @@ def _env():
     for k in list(e):
         if k.startswith(("ANTHROPIC_", "CLAUDE_CODE_SUBAGENT")) or k in ("CLAUDE_CONFIG_DIR", "OLLAMA_HOST"):
             e.pop(k)
+    if osutil.WIN and not e.get("CLAUDE_CODE_GIT_BASH_PATH"):     # 윈도우 Claude Code 는 Git Bash 가 필요하다
+        for gb in (r"C:\Program Files\Git\bin\bash.exe", os.path.join(os.environ.get("LOCALAPPDATA", ""), "Programs", "Git", "bin", "bash.exe")):
+            if os.path.exists(gb):
+                e["CLAUDE_CODE_GIT_BASH_PATH"] = gb
+                break
     return osutil.env_path(e)
 
 
@@ -709,7 +714,7 @@ def liner_on(who):
 def _cmd(who, prompt, work, edit, images, outfile):
     if who == "claude":
         tools = "WebSearch,WebFetch,Read,Glob,Grep,Skill" + (",Edit,Write,Bash,NotebookEdit" if edit else "")
-        c = [BIN["claude"], "-p", prompt, "--output-format", "stream-json", "--verbose", "--include-partial-messages",
+        c = [*providers.launch(BIN["claude"]), "-p", prompt, "--output-format", "stream-json", "--verbose", "--include-partial-messages",
              "--model", model_of("claude"), "--effort", effort_of("claude", edit),
              "--allowedTools", tools, "--disallowedTools", DENY_BASH,
              "--permission-mode", "acceptEdits" if edit else "default"]
@@ -721,7 +726,7 @@ def _cmd(who, prompt, work, edit, images, outfile):
             c += ["--mcp-config", json.dumps({"mcpServers": ms})]
         return c, None
     if who == "codex":
-        c = [BIN["codex"], "exec", "--skip-git-repo-check", "--json", "-C", str(work), "-c", 'web_search="live"',
+        c = [*providers.launch(BIN["codex"]), "exec", "--skip-git-repo-check", "--json", "-C", str(work), "-c", 'web_search="live"',
              "-m", model_of("codex"), "-c", 'model_reasoning_effort="%s"' % effort_of("codex", edit),
              "-s", "workspace-write" if edit else "read-only", "-o", outfile]
         for n, b in mcp_servers(work).items():
@@ -739,10 +744,10 @@ def _cmd(who, prompt, work, edit, images, outfile):
         return c + ["-"], prompt
     if who == "gemini":
         if providers.gemini_is_agy():
-            c = [BIN["gemini"], "-p", prompt, "--output-format", "stream-json", "--model", gemini_model(edit),
+            c = [*providers.launch(BIN["gemini"]), "-p", prompt, "--output-format", "stream-json", "--model", gemini_model(edit),
                  "--disable-slash-commands"] + (["--mode", "accept-edits"] if edit else ["--sandbox"])
         else:     # 공식 Gemini CLI (윈도우·맥 공통, npm @google/gemini-cli)
-            c = [BIN["gemini"], "-p", prompt, "--output-format", "stream-json", "-m", model_of("gemini")] + \
+            c = [*providers.launch(BIN["gemini"]), "-p", prompt, "--output-format", "stream-json", "-m", model_of("gemini")] + \
                 (["--approval-mode", "auto_edit"] if edit else [])
         return c, None
     raise ValueError(who)

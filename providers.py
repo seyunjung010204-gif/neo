@@ -78,6 +78,29 @@ def bin_of(who):
     return None
 
 
+def launch(b):
+    """실행 명령의 앞부분. 윈도우에서 npm 으로 깐 도구(.cmd)는 cmd.exe 를 거치면 질문 속 줄바꿈·따옴표·&·| 가 깨지므로
+    node 로 그 패키지의 스크립트를 직접 실행한다."""
+    if not (WIN and b and b.lower().endswith((".cmd", ".bat"))):
+        return [b]
+    try:
+        root = Path(b).parent / "node_modules"
+        name = Path(b).stem.lower()
+        for pkg in ("@openai/codex", "@google/gemini-cli", "@anthropic-ai/claude-code"):
+            pj = root / pkg / "package.json"
+            if not pj.exists():
+                continue
+            binf = json.loads(pj.read_text(encoding="utf-8")).get("bin")
+            rel = binf.get(name) if isinstance(binf, dict) else binf if isinstance(binf, str) else None
+            if rel and (root / pkg / rel).exists():
+                node = osutil.which("node", os.path.join(os.environ.get("PROGRAMFILES", r"C:\Program Files"), "nodejs", "node.exe"))
+                if node:
+                    return [node, str(root / pkg / rel)]
+    except Exception:
+        pass
+    return [b]
+
+
 def gemini_is_agy():
     b = bin_of("gemini") or ""
     return "agy" in os.path.basename(b).lower()
@@ -282,17 +305,16 @@ NOT_ALLOWED = re.compile(r"model.{0,40}(not (available|supported|found|allowed)|
 # ------------------------------------------------------------------ 설치 · 로그인 (터미널 창을 띄워 사용자가 직접)
 INSTALL = {
     "claude": {"mac": "curl -fsSL https://claude.ai/install.sh | bash",
-               "win": "irm https://claude.ai/install.ps1 | iex"},
+               # 윈도우의 Claude Code 는 Git(Git Bash)이 있어야 돌아간다 → 없으면 먼저 설치
+               "win": "if (-not (Get-Command git -ErrorAction SilentlyContinue)) { Write-Host 'Claude 에 필요한 Git 을 먼저 설치할게요...'; "
+                      "winget install -e --id Git.Git --accept-source-agreements --accept-package-agreements; $env:Path += ';C:\\Program Files\\Git\\cmd' }; "
+                      "Write-Host 'Claude 설치 파일을 받는 중이에요 (1~3분). 화면이 멈춘 것처럼 보여도 기다려 주세요...'; "
+                      "irm https://claude.ai/install.ps1 | iex; Write-Host ''; Write-Host '끝났어요. 이 창을 닫고 NEO에서 [내 계정으로 로그인]을 눌러 주세요.'"},
     "codex": {"mac": "brew install --cask codex || echo 'Homebrew가 없으면 https://developers.openai.com/codex 에서 설치해 주세요'",
-              # 윈도우 기본 PowerShell 5.1 에서는 공식 설치 스크립트가 'OSArchitecture' 오류로 멈춘다 → npm(Node) 우선, 없으면 PowerShell 7
-              "win": "if (Get-Command npm -ErrorAction SilentlyContinue) { npm install -g @openai/codex } "
-                     "elseif (Get-Command pwsh -ErrorAction SilentlyContinue) { pwsh -NoProfile -Command 'irm https://chatgpt.com/codex/install.ps1 | iex' } "
-                     "else { Write-Host 'Node.js 를 먼저 설치할게요. 끝나면 이 창을 닫고 NEO에서 다시 [설치하기]를 눌러 주세요.'; "
-                     "winget install -e --id OpenJS.NodeJS.LTS --accept-source-agreements }"},
+              # 윈도우: 공식 스크립트는 기본 PowerShell 5.1 에서 'OSArchitecture' 오류 → npm.cmd 로 설치 (ps1 실행 정책도 피함)
+              "win": "$npm = (Get-Command npm.cmd -ErrorAction SilentlyContinue).Source; if (-not $npm -and (Test-Path \"$env:ProgramFiles\\nodejs\\npm.cmd\")) { $npm = \"$env:ProgramFiles\\nodejs\\npm.cmd\" }; if ($npm) { & $npm install -g @openai/codex; Write-Host ''; Write-Host '끝났어요. 이 창을 닫고 NEO에서 [내 계정으로 로그인]을 눌러 주세요.' } else { Write-Host 'Node.js 를 먼저 설치할게요. 끝나면 이 창을 닫고 NEO에서 다시 [설치하기]를 눌러 주세요.'; winget install -e --id OpenJS.NodeJS.LTS --accept-source-agreements --accept-package-agreements }"},
     "gemini": {"mac": "npm install -g @google/gemini-cli || echo 'Node.js(https://nodejs.org)를 먼저 설치해 주세요'",
-               "win": "if (Get-Command npm -ErrorAction SilentlyContinue) { npm install -g @google/gemini-cli } "
-                      "else { Write-Host 'Node.js 를 먼저 설치할게요. 끝나면 이 창을 닫고 NEO에서 다시 [설치하기]를 눌러 주세요.'; "
-                      "winget install -e --id OpenJS.NodeJS.LTS --accept-source-agreements }"},
+               "win": "$npm = (Get-Command npm.cmd -ErrorAction SilentlyContinue).Source; if (-not $npm -and (Test-Path \"$env:ProgramFiles\\nodejs\\npm.cmd\")) { $npm = \"$env:ProgramFiles\\nodejs\\npm.cmd\" }; if ($npm) { & $npm install -g @google/gemini-cli; Write-Host ''; Write-Host '끝났어요. 이 창을 닫고 NEO에서 [내 계정으로 로그인]을 눌러 주세요.' } else { Write-Host 'Node.js 를 먼저 설치할게요. 끝나면 이 창을 닫고 NEO에서 다시 [설치하기]를 눌러 주세요.'; winget install -e --id OpenJS.NodeJS.LTS --accept-source-agreements --accept-package-agreements }"},
 }
 
 
@@ -362,7 +384,10 @@ def liner_login(who):
 def open_terminal(command, title="NEO"):
     """사용자가 보고 직접 진행하도록 터미널 창에서 명령을 실행한다."""
     if WIN:
-        subprocess.Popen(["cmd", "/c", "start", title, "powershell", "-NoExit", "-Command", command])
+        refresh = ("$env:Path = [Environment]::GetEnvironmentVariable('Path','Machine') + ';' + "
+                   "[Environment]::GetEnvironmentVariable('Path','User') + ';' + $env:APPDATA + '\\npm'; ")
+        subprocess.Popen(["cmd", "/c", "start", title, "powershell", "-NoExit", "-ExecutionPolicy", "Bypass", "-Command", refresh + command],
+                         env=osutil.env_path())
     elif osutil.MAC:
         script = f'tell application "Terminal" to do script {json.dumps(command)}\ntell application "Terminal" to activate'
         subprocess.Popen(["osascript", "-e", script])

@@ -46,13 +46,40 @@ def extra_paths():
         la = os.environ.get("LOCALAPPDATA", "")
         return [str(HOME / ".local" / "bin"), os.path.join(a, "npm"), os.path.join(os.environ.get("PROGRAMFILES", r"C:\Program Files"), "nodejs"),
                 os.path.join(la, "Programs", "Ollama"),
-                os.path.join(la, "Microsoft", "WinGet", "Links"), r"C:\Program Files\GitHub CLI", r"C:\Program Files\Git\cmd"]
+                os.path.join(la, "Microsoft", "WinGet", "Links"), r"C:\Program Files\GitHub CLI", r"C:\Program Files\Git\cmd",
+                os.path.join(la, "Programs", "Git", "cmd")]
     return [str(HOME / ".local/bin"), "/opt/homebrew/bin", "/usr/local/bin"]
+
+
+def win_reg_path():
+    """윈도우에 방금 설치한 프로그램(Node.js·Git 등)도 NEO를 다시 켜지 않고 찾도록, 레지스트리의 최신 PATH를 읽는다."""
+    if not WIN:
+        return []
+    out = []
+    try:
+        import winreg
+        for root, sub in ((winreg.HKEY_LOCAL_MACHINE, r"SYSTEM\CurrentControlSet\Control\Session Manager\Environment"),
+                          (winreg.HKEY_CURRENT_USER, r"Environment")):
+            try:
+                with winreg.OpenKey(root, sub) as k:
+                    v = winreg.QueryValueEx(k, "Path")[0]
+                    out += [os.path.expandvars(x) for x in v.split(";") if x.strip()]
+            except OSError:
+                pass
+    except Exception:
+        pass
+    return out
 
 
 def env_path(env=None):
     e = dict(env or os.environ)
-    e["PATH"] = os.pathsep.join(extra_paths() + [e.get("PATH", "")])
+    parts = extra_paths() + [e.get("PATH", "")] + win_reg_path()
+    seen, keep = set(), []
+    for x in os.pathsep.join(parts).split(os.pathsep):
+        if x and x.lower() not in seen:
+            seen.add(x.lower())
+            keep.append(x)
+    e["PATH"] = os.pathsep.join(keep)
     return e
 
 
