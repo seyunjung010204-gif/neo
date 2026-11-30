@@ -1668,6 +1668,8 @@ class H(BaseHTTPRequestHandler):
                 return self.send_json({"admin": a["db_admin"], "dev": dev_copy(), "items": account.feedback_list()})
             except Exception as e:
                 return self.send_json({"admin": False, "items": [], "error": str(e)})
+        if p == "/api/update/state":
+            return self.send_json({"version": updater.version(), "state": updater.STATE})
         if p == "/api/ai/diag":
             return self.send_json(providers.diag())
         if p == "/api/version":
@@ -1948,6 +1950,26 @@ class H(BaseHTTPRequestHandler):
                 return self.send_json({"ok": True, "version": ver, "log": log})
             except Exception as e:
                 return self.send_json({"ok": False, "error": str(e)})
+        if self.path == "/api/update/restart":
+            nv = updater.STATE.get("ready")
+            nd = updater.VERSIONS / nv if nv else None
+            if not nd or not (nd / "server.py").exists():
+                return self.send_json({"ok": False, "error": "적용할 새 버전이 없어요"})
+            self.send_json({"ok": True, "version": nv})
+            def _swap():
+                time.sleep(0.4)
+                try:
+                    devserver.stop_all()
+                except Exception:
+                    pass
+                env = dict(os.environ)
+                log = open(UDATA / "server.log", "a", encoding="utf-8") if UDATA.exists() else subprocess.DEVNULL
+                kw = {"creationflags": 0x00000008 | 0x00000200 | 0x08000000} if sys.platform.startswith("win") else {"start_new_session": True}
+                subprocess.Popen([sys.executable, str(nd / "server.py")], cwd=str(nd), env=env, stdout=log, stderr=log,
+                                 stdin=subprocess.DEVNULL, **kw)
+                os._exit(0)          # 새 서버가 같은 포트를 이어받는다 (새 서버는 포트가 빌 때까지 기다린다)
+            threading.Thread(target=_swap, daemon=True).start()
+            return
         if self.path == "/api/update/check":
             threading.Thread(target=updater.check, daemon=True).start()
             return self.send_json({"ok": True, "state": updater.STATE})
@@ -2499,7 +2521,14 @@ class H(BaseHTTPRequestHandler):
 
 
 if __name__ == "__main__":
-    srv = ThreadingHTTPServer(("127.0.0.1", PORT), H)
+    for _try in range(60):        # 업데이트로 다시 켜질 때: 예전 서버가 포트를 놓을 때까지 잠깐 기다린다
+        try:
+            srv = ThreadingHTTPServer(("127.0.0.1", PORT), H)
+            break
+        except OSError:
+            if _try == 59:
+                raise
+            time.sleep(0.25)
     updater.start_background()
     def _warm():            # 시작할 때 위치·날씨를 미리 받아 두어 첫 질문도 기다리지 않게
         try:

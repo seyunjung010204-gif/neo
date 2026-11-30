@@ -126,6 +126,19 @@ def style_titlebar(dark):
 
 
 def main():
+    # 자동 업데이트로 받은 새 버전에 실행기(창 모양 등)도 들어 있으면 그것으로 실행한다 → 다시 설치할 필요 없음
+    if not os.environ.get("NEO_SHELL_HANDOFF"):
+        code = code_dir(data_dir())
+        if code != APPDIR and (code / "neo_desktop.py").exists():
+            os.environ["NEO_SHELL_HANDOFF"] = "1"
+            try:
+                import runpy
+                runpy.run_path(str(code / "neo_desktop.py"), run_name="__main__")
+                return
+            except SystemExit:
+                return
+            except Exception:
+                pass             # 새 실행기에 문제가 있으면 설치된 실행기로 계속
     env = dict(os.environ)
     env.setdefault("NEO_DATA", str(data_dir()))
     env.setdefault("OLLAMA_CONTEXT_LENGTH", "32768")
@@ -167,8 +180,10 @@ def main():
         except KeyboardInterrupt:
             pass
     finally:
-        if proc and proc.poll() is None:
-            proc.terminate()
+        if proc:          # 이 실행기가 켠 서버는 끈다 (앱 안에서 업데이트해 새로 뜬 서버까지 포트로 찾아서)
+            if proc.poll() is None:
+                proc.terminate()
+            kill_port()
 
 
 if __name__ == "__main__":

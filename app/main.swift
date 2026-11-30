@@ -210,7 +210,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
     func windowDidExitFullScreen(_ n: Notification) { layoutTrafficLights() }
     func windowDidBecomeKey(_ n: Notification) { layoutTrafficLights() }
 
-    func applicationWillTerminate(_ n: Notification) { server?.terminate() }
+    func applicationWillTerminate(_ n: Notification) {
+        guard let s = server else { return }
+        s.terminate()      // 앱 안에서 업데이트해 새로 뜬 서버도 함께 끈다
+        run("/bin/sh", ["-c", "kill $(/usr/sbin/lsof -tiTCP:\(PORT) -sTCP:LISTEN) 2>/dev/null"])
+    }
     func applicationShouldHandleReopen(_ s: NSApplication, hasVisibleWindows f: Bool) -> Bool {
         if !f { window.makeKeyAndOrderFront(nil) }; return true
     }

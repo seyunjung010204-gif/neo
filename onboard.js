@@ -308,10 +308,28 @@ const when=t=>{ const d=new Date(t); return isNaN(d)?'':d.toLocaleDateString('ko
 const STATUS={new:['새 제보','#8E8E93'],working:['고치는 중','#FF9F0A'],proposed:['수정안 준비됨','#5E5CE6'],applied:['반영됨','#30D158'],rejected:['보류','#FF453A']};
 const pill=st=>{ const [t,c]=STATUS[st]||STATUS.new; return `<span class="fb-pill" style="--c:${c}">${t}</span>`; };
 
+/* ---------------- 새 버전 준비됨 → 버튼 하나로 바로 적용 (다시 설치할 필요 없음) ---------------- */
+function updateBar(ver){ if(document.getElementById('updBar')) return;
+  const b=document.createElement('div'); b.id='updBar';
+  b.innerHTML=`<span class="ub-dot"></span><span>새 버전 <b>${esc(ver)}</b> 준비됨</span><button class="ub-go">지금 적용</button><button class="ub-x" title="나중에">✕</button>`;
+  document.body.appendChild(b);
+  b.querySelector('.ub-x').onclick=()=>b.remove();
+  b.querySelector('.ub-go').onclick=async()=>{ b.querySelector('.ub-go').disabled=true; b.querySelector('span:nth-child(2)').textContent='업데이트 적용 중… 잠시만요';
+    const r=await P('/api/update/restart').catch(()=>({ok:false}));
+    if(!r.ok){ toast2(r.error||'적용하지 못했어요 · 앱을 다시 켜 주세요'); b.remove(); return; }
+    for(let i=0;i<80;i++){ await new Promise(z=>setTimeout(z,500));
+      const v=await J('/api/version').catch(()=>null); if(v&&v.version===r.version){ location.reload(); return; } }
+    toast2('앱을 다시 켜 주세요'); }; }
+setInterval(async()=>{ const r=await J('/api/update/state').catch(()=>null); if(r&&r.state&&r.state.ready&&r.state.ready!==r.version) updateBar(r.state.ready); }, 20*60e3);
+(()=>{ const st=document.createElement('style'); st.textContent=`#updBar{position:fixed;left:50%;bottom:18px;transform:translateX(-50%);z-index:8000;display:flex;align-items:center;gap:10px;padding:8px 8px 8px 14px;border-radius:14px;background:var(--card,#2c2c2e);color:var(--text);box-shadow:0 10px 30px rgba(0,0,0,.3);font-size:13px;border:.5px solid var(--line,rgba(127,127,127,.25))}
+#updBar .ub-dot{width:8px;height:8px;border-radius:50%;background:#30D158}
+#updBar .ub-go{height:30px;padding:0 14px;border-radius:9px;border:0;background:linear-gradient(135deg,#5E5CE6,#BF5AF2);color:#fff;font-weight:600;cursor:pointer}
+#updBar .ub-x{width:28px;height:28px;border:0;border-radius:8px;background:transparent;color:var(--sub);cursor:pointer}`; document.head.appendChild(st); })();
+
 /* ---------------- 업데이트 내용 (업데이트 후 처음 켰을 때 한 번) ---------------- */
 async function whatsNew(){
   const r=await J('/api/update/info').catch(()=>null); if(!r) return;
-  if(r.state&&r.state.ready) toast2(`새 버전 ${r.state.ready} 준비됨 · 앱을 다시 켜면 적용돼요`);
+  if(r.state&&r.state.ready&&r.state.ready!==r.version) updateBar(r.state.ready);
   else if(r.state&&r.state.need_installer) toast2('큰 업데이트가 있어요 · 새 설치 파일로 설치해 주세요');
   const w=r.whatsnew; if(!w||!(w.notes||[]).length) return;
   const ico=t=>/^(새|추가|신규)/.test(t)?['✨','new']:/^(고침|수정|버그)/.test(t)||/고쳤|오류|해결/.test(t)?['🔧','fix']:/생겼|추가/.test(t)?['✨','new']:['⚡','better'];
