@@ -148,8 +148,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         for _ in 0..<20 { if alive("http://localhost:11434/api/version") { return }; Thread.sleep(forTimeInterval: 0.5) }
     }
 
+    // 떠 있는 서버의 버전 (옛 서버는 /api/version 이 없어서 [0])
+    func runningVersion() -> [Int] {
+        guard let u = URL(string: "http://localhost:\(PORT)/api/version") else { return [0] }
+        var v: [Int] = [0]
+        let sem = DispatchSemaphore(value: 0)
+        var req = URLRequest(url: u); req.timeoutInterval = 1.5
+        URLSession.shared.dataTask(with: req) { d, r, _ in
+            if (r as? HTTPURLResponse)?.statusCode == 200, let d = d,
+               let j = try? JSONSerialization.jsonObject(with: d) as? [String: Any], let s = j["version"] as? String {
+                v = s.split(whereSeparator: { !$0.isNumber }).prefix(3).compactMap { Int($0) }
+            }
+            sem.signal()
+        }.resume()
+        _ = sem.wait(timeout: .now() + 2.5)
+        return v
+    }
+
     func ensureServer() {
-        if alive("http://localhost:\(PORT)/api/status") { return }
+        if alive("http://localhost:\(PORT)/api/status") {
+            if runningVersion().lexicographicallyPrecedes(verTuple(CODEDIR)) {   // 업데이트 뒤 남아 있는 옛 서버를 끈다
+                run("/bin/sh", ["-c", "kill $(/usr/sbin/lsof -tiTCP:\(PORT) -sTCP:LISTEN) 2>/dev/null"])
+                for _ in 0..<20 { if !alive("http://localhost:\(PORT)/api/status") { break }; Thread.sleep(forTimeInterval: 0.25) }
+            } else { return }
+        }
         let p = Process()
         p.executableURL = URL(fileURLWithPath: PYTHON)
         p.arguments = ["\(CODEDIR)/server.py"]

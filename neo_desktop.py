@@ -50,6 +50,42 @@ def alive():
         return False
 
 
+def running_version():
+    """이미 떠 있는 NEO 서버의 버전 (옛 서버는 이 주소가 없어서 (0,))."""
+    try:
+        import json, re
+        j = json.loads(urllib.request.urlopen(URL + "api/version", timeout=2).read())
+        return tuple(int(x) for x in re.findall(r"\d+", j.get("version", ""))[:3]), j.get("pid")
+    except Exception:
+        return (0,), None
+
+
+def kill_port(pid=None):
+    """옛 버전 서버가 남아 있으면 끈다 (업데이트 뒤에도 옛 서버를 계속 쓰는 문제 방지)."""
+    pids = {int(pid)} if pid else set()
+    if not pids and sys.platform.startswith("win"):
+        try:
+            out = subprocess.run(["netstat", "-ano", "-p", "tcp"], capture_output=True, text=True, creationflags=0x08000000).stdout
+            for line in out.splitlines():
+                parts = line.split()
+                if len(parts) >= 5 and parts[1].endswith(f":{PORT}") and parts[3].upper() == "LISTENING":
+                    pids.add(int(parts[4]))
+        except Exception:
+            pass
+    for p in pids:
+        try:
+            if sys.platform.startswith("win"):
+                subprocess.run(["taskkill", "/F", "/T", "/PID", str(p)], capture_output=True, creationflags=0x08000000)
+            else:
+                os.kill(p, 9)
+        except Exception:
+            pass
+    for _ in range(20):
+        if not alive():
+            return
+        time.sleep(0.25)
+
+
 def main():
     env = dict(os.environ)
     env.setdefault("NEO_DATA", str(data_dir()))
@@ -61,6 +97,10 @@ def main():
     # AI가 실행하는 python 도 내장 파이썬(PPT·PDF 라이브러리 포함)을 쓰게
     env["PATH"] = os.pathsep.join([str(py.parent), str(py.parent / "Scripts"), env.get("PATH", "")])
     proc = None
+    if alive():
+        rv, pid = running_version()
+        if rv < _ver(code_dir(env["NEO_DATA"])):
+            kill_port(pid)
     if not alive():
         log = open(Path(env["NEO_DATA"]) / "server.log", "a", encoding="utf-8")
         flags = 0x08000000 if sys.platform.startswith("win") else 0      # 콘솔 창 숨김

@@ -1668,6 +1668,8 @@ class H(BaseHTTPRequestHandler):
                 return self.send_json({"admin": a["db_admin"], "dev": dev_copy(), "items": account.feedback_list()})
             except Exception as e:
                 return self.send_json({"admin": False, "items": [], "error": str(e)})
+        if p == "/api/version":
+            return self.send_json({"version": updater.version(), "pid": os.getpid(), "code": str(APP)})
         if p == "/api/update/info":
             st = cloud.settings()
             ver = updater.version()
