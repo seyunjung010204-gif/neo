@@ -86,6 +86,45 @@ def kill_port(pid=None):
         time.sleep(0.25)
 
 
+def windows_dark():
+    """윈도우 설정이 다크 모드인지 (앱 화면과 제목줄 색을 맞추려고)."""
+    if not sys.platform.startswith("win"):
+        return True
+    try:
+        import winreg
+        k = winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize")
+        return winreg.QueryValueEx(k, "AppsUseLightTheme")[0] == 0
+    except Exception:
+        return True
+
+
+def style_titlebar(dark):
+    """흰 제목줄 대신 앱 화면과 같은 색으로 (윈도우 11: 색 지정, 윈도우 10: 다크 모드)."""
+    try:
+        import ctypes
+        from ctypes import wintypes
+        user32, dwm = ctypes.windll.user32, ctypes.windll.dwmapi
+        hwnd = 0
+        for _ in range(40):
+            hwnd = user32.FindWindowW(None, "NEO")
+            if hwnd:
+                break
+            time.sleep(0.1)
+        if not hwnd:
+            return
+        on = ctypes.c_int(1 if dark else 0)
+        for attr in (20, 19):                       # DWMWA_USE_IMMERSIVE_DARK_MODE (신·구 번호)
+            if dwm.DwmSetWindowAttribute(wintypes.HWND(hwnd), attr, ctypes.byref(on), 4) == 0:
+                break
+        bg = 0x001E1C1C if dark else 0x00FFFFFF      # #1C1C1E (COLORREF 는 BGR 순서)
+        fg = 0x00F7F5F5 if dark else 0x001F1D1D
+        dwm.DwmSetWindowAttribute(wintypes.HWND(hwnd), 35, ctypes.byref(ctypes.c_int(bg)), 4)   # 제목줄 배경
+        dwm.DwmSetWindowAttribute(wintypes.HWND(hwnd), 36, ctypes.byref(ctypes.c_int(fg)), 4)   # 제목 글자
+        dwm.DwmSetWindowAttribute(wintypes.HWND(hwnd), 34, ctypes.byref(ctypes.c_int(bg)), 4)   # 테두리
+    except Exception:
+        pass
+
+
 def main():
     env = dict(os.environ)
     env.setdefault("NEO_DATA", str(data_dir()))
@@ -113,7 +152,11 @@ def main():
             time.sleep(0.25)
     try:
         import webview
-        webview.create_window("NEO", URL, width=1280, height=840, min_size=(760, 560), background_color="#5E5CE6")
+        dark = windows_dark()
+        win = webview.create_window("NEO", URL, width=1280, height=840, min_size=(760, 560), maximized=True,
+                                    background_color="#1C1C1E" if dark else "#FFFFFF")
+        if sys.platform.startswith("win"):
+            win.events.shown += lambda: style_titlebar(dark)
         webview.start()
     except ImportError:
         import webbrowser
