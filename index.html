@@ -328,6 +328,12 @@ a.maplink.gg .mpin{background:#4285F4}
 .cm-nexus:hover{background:var(--fill2);color:var(--text)}.cm-nexus .cm-lab{margin-right:0}.cm-nexus .car{font-size:9px;opacity:.6}
 .cm-stack{display:inline-flex}.cm-stack i{display:inline-grid;place-items:center;width:16px;height:16px;border-radius:50%;color:#fff;font:700 8.5px/1 -apple-system,sans-serif;font-style:normal;box-shadow:0 0 0 1.5px var(--bg,#fff)}
 .cm-stack i+i{margin-left:-4px}
+.nx-mode{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin:2px 0 8px}
+.localmenu .nx-mode button{border:.5px solid var(--line,rgba(0,0,0,.15));border-radius:10px;padding:8px 10px;gap:2px}
+.localmenu .nx-mode button.on{border-color:#30A46C;background:rgba(48,164,108,.10)}
+.localmenu .nx-mode button:first-child.on{border-color:#5E5CE6;background:rgba(94,92,230,.10)}
+.nx-mode b{font-size:13px}.nx-mode span{font-size:11px}
+.cm-eco{color:#30A46C;font-weight:700}
 .localmenu.nxmenu{width:420px;max-width:calc(100vw - 16px);padding:8px}
 .nx-row{display:grid;grid-template-columns:86px minmax(0,1fr) 104px;gap:6px;align-items:center;padding:5px 6px;border-radius:9px}
 .nx-row:hover{background:var(--fill2)}
@@ -1163,7 +1169,7 @@ function drawMeta(){ if(!composer) return; const box=composer.querySelector('.cm
   if(!who.length||!CSET||!CSET.current){ box.innerHTML=''; box.style.display='none'; return; }
   box.style.display='';
   if(model==='cloud:meeting'){   // Nexus: 한 줄 요약 버튼 → 누르면 팀 전체를 고르는 드롭다운
-    box.innerHTML=`<button class="cm-nexus" title="Nexus 팀의 모델·사고 수준 고르기"><span class="cm-lab">Nexus</span><span class="cm-stack">${who.map(k=>`<i style="background:${AIW[k].c}">${AIW[k].i}</i>`).join('')}</span><span class="cm-cnt">${who.length}개 AI 함께</span><span class="car">▾</span></button>`;
+    box.innerHTML=`<button class="cm-nexus" title="Nexus 팀의 모델·사고 수준 고르기"><span class="cm-lab">Nexus</span><span class="cm-stack">${who.map(k=>`<i style="background:${AIW[k].c}">${AIW[k].i}</i>`).join('')}</span><span class="cm-cnt">${who.length}개 AI ${CSET.eco?'· <b class="cm-eco">Eco</b>':'함께'}</span><span class="car">▾</span></button>`;
     box.querySelector('.cm-nexus').onclick=ev=>{ ev.stopPropagation(); openNexusMenu(ev.currentTarget,who); };
     return; }
   box.innerHTML=who.map(k=>{ const m=CSET.current[k], e=(CSET.effort_current||{})[k]||'auto';
@@ -1201,11 +1207,15 @@ async function setAIEffort(k,v,label){ const ef=Object.assign({},CSET.effort||{}
   await api('/api/settings',{method:'POST',body:JSON.stringify({effort:ef})}); }
 function openNexusMenu(btn,who){ let m=$('#metaMenu'); if(m){ const same=m.dataset.k==='nexus'; m.remove(); if(same) return; }
   m=document.createElement('div'); m.id='metaMenu'; m.className='localmenu metamenu nxmenu'; m.dataset.k='nexus';
-  const draw=()=>{ m.innerHTML='<div class="lmh">Nexus 팀 · 모두 함께 일해요</div>'+who.map(k=>{ const cur=CSET.current[k], eff=(CSET.effort_current||{})[k]||'auto', lv=((CSET.effort_choices||{})[k]||{})[cur]||[];
+  const draw=()=>{ const eco=!!(CSET&&CSET.eco);
+    m.innerHTML=`<div class="nx-mode"><button class="${eco?'':'on'}" data-eco="0"><b>Full</b><span>모든 AI가 한꺼번에 · 크레딧 많이 씀</span></button><button class="${eco?'on':''}" data-eco="1"><b>🌿 Eco</b><span>역할을 나눠서 · 크레딧 절약</span></button></div>`
+      +'<div class="lmh">Nexus 팀 · 모델과 사고 수준</div>'+who.map(k=>{ const cur=CSET.current[k], eff=(CSET.effort_current||{})[k]||'auto', lv=((CSET.effort_choices||{})[k]||{})[cur]||[];
       return `<div class="nx-row" data-k="${k}"><div class="nx-who"><i style="background:${AIW[k].c}">${AIW[k].i}</i><b>${AIW[k].n}</b></div>
         <select class="nx-sel nx-m" aria-label="${AIW[k].n} 모델">${(CSET.choices[k]||[]).map(([id,lab])=>`<option value="${esc(id)}" ${id===cur?'selected':''}>${esc(lab)}</option>`).join('')}</select>
         <select class="nx-sel nx-e" aria-label="${AIW[k].n} 사고 수준">${lv.map(([id,lab])=>`<option value="${esc(id)}" ${id===eff?'selected':''}>${esc(lab)}</option>`).join('')}</select></div>`; }).join('')
       +'<div class="mm-foot">사고 수준이 높을수록 깊게 생각하지만 느리고 사용량을 더 써요 · AI 추가·삭제는 설정에서</div>';
+    m.querySelectorAll('.nx-mode button').forEach(b=>b.onclick=async()=>{ const v=b.dataset.eco==='1'; CSET.eco=v; draw(); drawMeta();
+      toast(v?'Eco: 역할을 나눠 크레딧을 아껴요':'Full: 모든 AI가 한꺼번에 일해요'); await api('/api/ai/prefs',{method:'POST',body:JSON.stringify({eco:v})}); });
     m.querySelectorAll('.nx-row').forEach(r=>{ const k=r.dataset.k;
       r.querySelector('.nx-m').onchange=async e=>{ await setAIModel(k,e.target.value); draw(); };
       r.querySelector('.nx-e').onchange=e=>setAIEffort(k,e.target.value,e.target.selectedOptions[0].textContent); });

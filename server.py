@@ -1067,6 +1067,26 @@ def apply_release(notes, ids, kind="patch"):
     return new, log
 
 
+def eco_on():
+    """Eco: 모든 AI가 같은 일을 겹쳐 하지 않고 역할을 나눠 크레딧(토큰)을 아낀다."""
+    try:
+        return bool(json.loads(cloud.SETTINGS.read_text(encoding="utf-8")).get("eco"))
+    except Exception:
+        return False
+
+
+ROLE_ORDER = {"code": ["codex", "claude", "gemini", "liner"], "task": ["codex", "claude", "gemini", "liner"],
+              "doc": ["gemini", "codex", "claude", "liner"], "paper": ["gemini", "codex", "claude", "liner"],
+              "chat": ["gemini", "codex", "claude", "liner"], "check": ["codex", "gemini", "claude", "liner"]}
+
+
+def pick_helpers(others, task, n=1, skip=()):
+    """Eco 모드에서 역할을 맡을 AI를 강점 순서로 고른다."""
+    order = [w for w in ROLE_ORDER.get(task, providers.ORDER) if w in others and w not in skip]
+    order += [w for w in others if w not in order and w not in skip]
+    return order[:n]
+
+
 def fact_check_on():
     """할루시네이션 교차 검증 — 기본은 켜짐, 사용자가 설정에서 끌 수 있다."""
     try:
@@ -1224,6 +1244,8 @@ class CloudRun:
     def verify(self, ctx, text, writer, answer, checkers):
         """다른 AI들이 답의 사실 주장을 교차 검증하고, 문제가 있으면 쓴 AI가 고쳐 답을 바꾼다."""
         checkers = [w for w in checkers if w != writer][:3]
+        if eco_on():
+            checkers = pick_helpers(checkers, "check", 1)
         if not checkers or not worth_checking(answer) or self.stop.is_set():
             return answer
         self.emit({"badge": "사실 검증 중 · " + ", ".join(cloud.NAMES[w] for w in checkers) + "가 할루시네이션을 확인합니다"})
@@ -1361,6 +1383,26 @@ class CloudRun:
                 if ok1 and strict:
                     self.verify(ctx, text, w1, out1, [m for m in providers.ORDER if av.get(m) and m != w1])
                 return
+            if eco_on():
+                # Eco: 조사 1명 → 메인이 답 → 검증 1명 (모두가 같은 답을 따로 쓰지 않는다)
+                lead_c = pick_lead(members, "chat")
+                rest = [m for m in members if m != lead_c]
+                self.emit({"badge": f"Nexus Eco · 역할 분담 — 답변 {cloud.NAMES[lead_c]}" + (" · 조사·검증 " + ", ".join(cloud.NAMES[m] for m in rest) if rest else "")})
+                notes = ""
+                if len(rest) >= 2:
+                    rw = pick_helpers(rest, "chat", 1)[0]
+                    rout, rok = self.agent(rw, "자료 조사", RESEARCH_PROMPT.format(ctx=ctx, work=self.work, name=cloud.NAMES[rw], lead=cloud.NAMES[lead_c],
+                                                                               hist=hist, text=text, imgs=imgs, focus="이 질문에 답하는 데 필요한 사실·숫자·최신 정보 (15줄 이내)"),
+                                           timeout=240, images=images)
+                    if rok:
+                        notes = f"\n[동료 {cloud.NAMES[rw]}가 조사한 자료 — 사실·숫자는 이것을 우선 쓰고 출처를 유지한다]\n{rout[:6000]}\n"
+                        rest = [m for m in rest if m != rw] + [rw]
+                one = lambda w: ASK_PROMPT.format(ctx=ctx, name=cloud.NAMES[w], others="없음", strength=cloud.STRENGTH[w],
+                                                  hist=hist, text=text + notes, imgs=imgs).replace("다른 AI(없음)와 함께 사용자 질문에 대한 짧은 회의에 참여한다. ", "")
+                w1, out1, ok1 = self.fallback([lead_c], "답변", one, stream=True, timeout=600, images=images)
+                if ok1 and strict:
+                    self.verify(ctx, text, w1, out1, rest)
+                return
             names = lambda w: ", ".join(cloud.NAMES[m] for m in members if m != w)
             jobs = [((w, "의견", ASK_PROMPT.format(ctx=ctx, name=cloud.NAMES[w], others=names(w), strength=cloud.STRENGTH[w],
                                                   hist=hist, text=text, imgs=imgs)), {"timeout": 300, "images": images})
@@ -1398,11 +1440,15 @@ class CloudRun:
         before = snapshot(self.work)
         cp0 = checkpoints.create(self.work, "Nexus 작업 전")
         plan = ""
+        eco = eco_on() and len(others) > 1
+        if eco:
+            self.emit({"badge": f"Nexus Eco · 역할 분담 — 실행 {cloud.NAMES[lead]} · " + ("설계" if task in ("code", "task") else "자료 조사") + "·검토를 나눠 맡아요"})
         if others and task in ("code", "task"):
+            designers = pick_helpers(others, task, 1) if eco else others
             res = self.parallel([((w, "설계", PLAN_PROMPT.format(ctx=ctx, work=self.work, name=cloud.NAMES[w], lead=cloud.NAMES[lead],
                                                                hist=hist, text=text, imgs=imgs)), {"timeout": 300, "images": images})
-                                 for w in others], grace=90)
-            tips = [f"[{cloud.NAMES[w]} 설계안]\n{r[0]}" for w, r in zip(others, res) if r[1]]
+                                 for w in designers], grace=90)
+            tips = [f"[{cloud.NAMES[w]} 설계안]\n{r[0]}" for w, r in zip(designers, res) if r[1]]
             plan = "\n\n".join(tips)
         elif others and task in ("doc", "paper"):
             focus = research_focus(others, task)
@@ -1445,10 +1491,15 @@ class CloudRun:
             else:
                 mk = lambda w: REVIEW_PROMPT.format(ctx=ctx, work=self.work, name=cloud.NAMES[w], lead=cloud.NAMES[lead],
                                                     text=text, report=report[:4000])
-            res = self.parallel([((w, f"검토 {rnd}차", mk(w)), {"timeout": 420}) for w in others], grace=120)
-            issues = [f"[{cloud.NAMES[w]}]\n{r[0]}" for w, r in zip(others, res) if r[1] and not r[0].lstrip("`* ").upper().startswith("OK")]
+            if eco:                # 차수마다 다른 AI 한 명이 검토 (설계한 AI와 겹치지 않게 먼저)
+                order = pick_helpers(others, "check", len(others))
+                reviewers = [order[(rnd - 1) % len(order)]]
+            else:
+                reviewers = others
+            res = self.parallel([((w, f"검토 {rnd}차", mk(w)), {"timeout": 420}) for w in reviewers], grace=120)
+            issues = [f"[{cloud.NAMES[w]}]\n{r[0]}" for w, r in zip(reviewers, res) if r[1] and not r[0].lstrip("`* ").upper().startswith("OK")]
             if not issues:
-                self.emit({"badge": f"Nexus · {rnd}차 검토 통과 — 모든 AI가 OK"})
+                self.emit({"badge": f"Nexus · {rnd}차 검토 통과 — " + ("검토 AI가 OK" if eco else "모든 AI가 OK")})
                 break
             if self.stop.is_set():
                 break
@@ -1542,7 +1593,7 @@ class H(BaseHTTPRequestHandler):
                 "current": {w: {"model": cloud.model_of(w), "effort": (st.get("effort") or {}).get(w, "auto")} for w in providers.ORDER},
                 "lead": st.get("lead") or {}, "lead_auto": {t: pick_lead([w for w in providers.ORDER if cloud.available().get(w)] or ["claude"], t)
                                                            for t in ("code", "doc", "paper", "chat")},
-                "assistant_name": st.get("assistant_name") or "Neo", "agent_browser": bool(st.get("agent_browser")), "fact_check": st.get("fact_check", True) is not False,
+                "assistant_name": st.get("assistant_name") or "Neo", "agent_browser": bool(st.get("agent_browser")), "fact_check": st.get("fact_check", True) is not False, "eco": bool(st.get("eco")),
                 "os": "windows" if osutil.WIN else "mac" if osutil.MAC else "linux"})
         if p == "/api/local/catalog":
             hw = providers.hardware()
@@ -1555,6 +1606,14 @@ class H(BaseHTTPRequestHandler):
             return self.send_json({"hardware": hw, "models": providers.local_recommend(hw), "installed": have,
                                    "ollama": running, "ollama_installed": bool(osutil.which("ollama", "/Applications/Ollama.app/Contents/Resources/ollama")),
                                    "local_models": lm, "pulls": PULLS})
+        if p == "/api/ai/news":
+            try:
+                news = providers.check_new_models()
+            except Exception:
+                news = []
+            for n in news:
+                n["ai"] = cloud.NAMES.get(n["who"], n["who"])
+            return self.send_json({"news": news})
         if p == "/api/feedback":
             try:
                 a = admin_info()
@@ -1758,6 +1817,9 @@ class H(BaseHTTPRequestHandler):
     def do_POST(self):
         if self.path == "/api/chat":
             return self.chat()
+        if self.path == "/api/ai/news/seen":
+            providers.mark_news_seen()
+            return self.send_json({"ok": True})
         if self.path == "/api/feedback":
             b = self.body()
             if not (b.get("title") or "").strip():
@@ -1937,6 +1999,8 @@ class H(BaseHTTPRequestHandler):
                     st["agent_browser"] = bool(b["agent_browser"])
                 if "fact_check" in b:
                     st["fact_check"] = bool(b["fact_check"])
+                if "eco" in b:
+                    st["eco"] = bool(b["eco"])
                 cloud.SETTINGS.write_text(json.dumps(st, ensure_ascii=False, indent=1), encoding="utf-8")
                 account.push_settings()
                 return self.send_json({"ok": True})
@@ -2351,6 +2415,15 @@ class H(BaseHTTPRequestHandler):
 if __name__ == "__main__":
     srv = ThreadingHTTPServer(("127.0.0.1", PORT), H)
     updater.start_background()
+    def _model_watch():
+        time.sleep(15)
+        while True:
+            try:
+                providers.check_new_models()
+            except Exception:
+                pass
+            time.sleep(1200)
+    threading.Thread(target=_model_watch, daemon=True).start()
     print(f"Local Claude 실행 중 → http://localhost:{PORT}  (종료: Ctrl+C)")
     try:
         srv.serve_forever()

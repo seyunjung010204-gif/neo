@@ -227,7 +227,7 @@ async function localView(dots, opts){
 function stopPoll(){ if(window.__wp){ clearInterval(window.__wp); window.__wp=null; } }
 function toast2(m){ if(window.toast) window.toast(m); }
 function done(){ stopPoll(); finish(); }
-function finish(){ closeGate(); applyNames(); setTimeout(whatsNew,500); if(window.netCheck) window.netCheck(); if(window.render) try{ window.render(); }catch(e){} }
+function finish(){ closeGate(); applyNames(); setTimeout(whatsNew,500); setTimeout(modelNews,2500); if(window.netCheck) window.netCheck(); if(window.render) try{ window.render(); }catch(e){} }
 
 function applyNames(){ const wm=document.querySelector('.wordmark'); if(wm) wm.textContent=NEO_NAME.toUpperCase(); document.title=NEO_NAME; }
 window.NEO_applyNames=applyNames;
@@ -246,6 +246,7 @@ async function settingsBlock(){
     <div class="opt"><span>AI 이름<br><small class="sub2">기본은 Neo · 원하는 이름으로 불러요</small></span><input id="acAName" class="sinput" value="${esc(NEO_NAME)}" maxlength="20"></div>
     <div class="opt"><span>함께 일하는 AI<br><small class="sub2">${st?st.ais.map(a=>esc((st.catalog.find(x=>x.id===a)||{}).name||a)+((st.status[a]||{}).ready?'':' (연결 필요)')).join(' · ')||'없음':''}</small></span><button class="pbtn" id="acManage">추가·삭제·로그인…</button></div>
     <div class="opt"><span>메인 담당 AI<br><small class="sub2">PPT·보고서·논문·코딩에서 파일을 만드는 AI</small></span><select id="acLead" class="msel" style="width:150px"><option value="auto">자동 (${st?esc((st.catalog.find(a=>a.id===st.lead_auto.code)||{}).name||''):''})</option>${st?st.ais.filter(a=>a!=='liner'&&(st.status[a]||{}).ready).map(a=>`<option value="${a}" ${leadCur===a?'selected':''}>${esc(st.catalog.find(x=>x.id===a).name)}</option>`).join(''):''}</select></div>
+    <div class="opt"><span>Nexus Eco<br><small class="sub2">끄면 Full: 모든 AI가 한꺼번에 일해요 · 켜면 역할을 나눠 크레딧을 아껴요</small></span><input type="checkbox" id="acEco" class="sw" ${st&&st.eco?'checked':''}></div>
     <div class="opt"><span>할루시네이션 억제<br><small class="sub2">AI들이 서로의 답에서 사실·숫자·출처를 교차 검증하고 틀린 내용을 고쳐요 (조금 느려져요)</small></span><input type="checkbox" id="acFact" class="sw" ${!st||st.fact_check!==false?'checked':''}></div>
     <div class="opt"><span>에이전트가 브라우저도 다루기<br><small class="sub2">Claude in Chrome 확장이 있으면, 작업 중 브라우저를 직접 열고 확인해요</small></span><input type="checkbox" id="acBrowser" class="sw" ${st&&st.agent_browser?'checked':''}></div>
     <div class="opt"><span>로컬 AI<br><small class="sub2">인터넷 없이 쓰는 모델 내려받기·자동 설정</small></span><button class="pbtn" id="acLocal">설정…</button></div>`;
@@ -257,6 +258,7 @@ async function settingsBlock(){
   on('acAName','onchange',async e=>{ const v=e.target.value.trim()||'Neo'; await P('/api/ai/prefs',{assistant_name:v}); NEO_NAME=v; ls.set('neo_aname',v); applyNames(); toast2('이제 '+yeyo(v).replace(/(예요|이에요)$/,'')+'(이)라고 불러요'); if(window.render) try{window.render()}catch(e){} });
   on('acManage','onclick',async()=>{ $('#setSheet').classList.remove('show'); const s=await J('/api/ai/status'); W.sel=new Set(s.ais); wizard(1,s,{manage:true}); });
   on('acLead','onchange',async e=>{ await P('/api/ai/lead',{task:'all',who:e.target.value==='auto'?null:e.target.value}); toast2('메인 담당을 바꿨어요'); });
+  on('acEco','onchange',async e=>{ await P('/api/ai/prefs',{eco:e.target.checked}); toast2(e.target.checked?'Eco: 역할을 나눠 크레딧을 아껴요':'Full: 모든 AI가 한꺼번에 일해요'); if(window.refreshCSet) try{ refreshCSet(); }catch(_){} });
   on('acFact','onchange',async e=>{ if(!e.target.checked && !confirm('끄면 AI끼리 사실 검증을 하지 않아 답이 빨라지지만, 틀린 내용이 섞일 수 있어요. 끌까요?')){ e.target.checked=true; return; } await P('/api/ai/prefs',{fact_check:e.target.checked}); toast2(e.target.checked?'할루시네이션 억제 켬':'할루시네이션 억제 끔'); });
   on('acBrowser','onchange',async e=>{ await P('/api/ai/prefs',{agent_browser:e.target.checked}); toast2(e.target.checked?'브라우저 작업 켬':'브라우저 작업 끔'); });
   on('acLocal','onclick',()=>{ $('#setSheet').classList.remove('show'); openGate(); localView('',{manage:true}); });
@@ -296,6 +298,20 @@ async function whatsNew(){
     <button class="g-btn pri wn-ok" data-close>좋아요</button>`,'wn');
 }
 window.NEO_whatsNew=whatsNew;
+
+/* ---------------- 새 모델 알림 (요금제에서 쓸 수 있는 것만) ---------------- */
+async function modelNews(){
+  const r=await J('/api/ai/news').catch(()=>null); const ns=r&&r.news||[]; if(!ns.length||document.querySelector('.nm-back')) return;
+  const {el,close}=modal(`
+    <div class="neo-orb wn-orb"><i></i><b></b></div>
+    <div class="wn-ver">새 모델</div>
+    <h2 class="wn-h">새 AI 모델이 나왔어요</h2>
+    <ul class="wn-list">${ns.map((n,i)=>`<li class="wn-new" style="animation-delay:${120+i*70}ms"><b>✨</b><span><strong>${esc(n.ai)} · ${esc(n.name)}</strong><br><small>${n.switched?'지금 쓰던 모델보다 새 버전이라 자동으로 바꿨어요':'Nexus 메뉴나 설정에서 고를 수 있어요'} · 내 요금제에서 사용 가능</small></span></li>`).join('')}</ul>
+    <button class="g-btn pri wn-ok">확인</button>`,'wn');
+  el.querySelector('.wn-ok').onclick=()=>close();
+  P('/api/ai/news/seen'); if(window.refreshCSet) try{ refreshCSet(); }catch(_){}
+}
+setInterval(modelNews,20*60*1000);
 
 /* ---------------- 버그·개선 제보 탭 ---------------- */
 async function feedbackView(tab){
@@ -433,7 +449,7 @@ async function boot(){
     applyNames();
     s.animate([{opacity:1,transform:'scale(1)'},{opacity:0,transform:'scale(1.04)'}],{duration:380,easing:'ease-out',fill:'forwards'}).onfinish=()=>s.remove();
     if(NEO_ME) P('/api/auth/sync').then(r=>{ if(r&&r.down&&window.loadConvs) window.loadConvs(); }).catch(()=>{});
-    setTimeout(whatsNew,600);
+    setTimeout(whatsNew,600); setTimeout(modelNews,2500);
   }
   const fb=$('#fbBtn'); if(fb) fb.onclick=()=>feedbackView();
 }

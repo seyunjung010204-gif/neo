@@ -172,6 +172,42 @@ def _agy_models():
     return fam
 
 
+_CLM = {"key": None, "v": None}
+FAMILY_NAME = {"opus": ("Opus", "가장 강함"), "sonnet": ("Sonnet", "빠름"), "fable": ("Fable", ""), "haiku": ("Haiku", "가장 빠름")}
+
+
+def _claude_models():
+    """Claude CLI(자동 업데이트됨)가 알고 있는 모델 중 계열(Opus·Sonnet·Fable·Haiku)별 최신을 고른다.
+    새 모델이 나오면 CLI가 업데이트되는 순간 목록에 바로 나타난다."""
+    b = bin_of("claude")
+    real = os.path.realpath(b) if b else ""
+    if _CLM["v"] is not None and _CLM["key"] == real:
+        return _CLM["v"]
+    best = {}
+    for mid, _ in CLAUDE_MODELS:                       # 기본 목록 (CLI를 못 읽어도 쓸 수 있게)
+        m = re.match(r"claude-(opus|sonnet|fable|haiku)-(\d+)(?:-(\d))?$", mid)
+        best[m.group(1)] = max(best.get(m.group(1), (0, 0)), (int(m.group(2)), int(m.group(3) or 0)))
+    try:
+        if real and os.path.getsize(real) < 600_000_000:
+            data = open(real, "rb").read()
+            for m in re.finditer(rb"claude-(opus|sonnet|fable|haiku)-(\d{1,2})(?:-(\d))?(?![\d-])", data):
+                fam, ver = m.group(1).decode(), (int(m.group(2)), int(m.group(3) or 0))
+                if ver > best.get(fam, (0, 0)):
+                    best[fam] = ver
+    except Exception:
+        pass
+    out = []
+    for fam in ("opus", "sonnet", "fable", "haiku"):
+        if fam not in best:
+            continue
+        a, c = best[fam]
+        mid = f"claude-{fam}-{a}" + (f"-{c}" if c else "")
+        nm, tip = FAMILY_NAME[fam]
+        out.append((mid, f"{nm} {a}" + (f".{c}" if c else "") + (f" ({tip})" if tip else "")))
+    _CLM.update(key=real, v=out)
+    return out
+
+
 def _codex_models():
     try:
         d = json.loads((HOME / ".codex/models_cache.json").read_text())
@@ -193,7 +229,7 @@ def models_for(who):
     if who == "claude":
         allow = CLAUDE_PLAN.get(st["plan"])
         lv = CLAUDE_EFFORT_PLAN.get(st["plan"], ["low", "medium", "high", "xhigh", "max"])
-        out = [(m, n, lv) for m, n in CLAUDE_MODELS if (allow is None or m in allow)]
+        out = [(m, n, lv) for m, n in (_claude_models() or CLAUDE_MODELS) if (allow is None or m in allow)]
     elif who == "codex":
         out = _codex_models() or [("gpt-6.2-sol", "GPT-6.2 Sol", ["low", "medium", "high"])]
     elif who == "gemini":
@@ -368,3 +404,64 @@ def local_recommend(hw=None):
     hw = hw or hardware()
     ok = [m for m in LOCAL_CATALOG if m["ram"] <= max(hw["ram_gb"], 8) and m["size_gb"] + 5 < hw["disk_free_gb"]]
     return [dict(m, fits=m in ok) for m in LOCAL_CATALOG]
+
+
+# ------------------------------------------------------------------ 새 모델 감지 · 알림 · 자동 전환
+def _family(who, mid):
+    """같은 계열인지 비교하는 열쇠: 숫자를 뺀 이름 (claude-opus-5-5 → claude-opus, gpt-6.2-sol → gpt-sol)."""
+    return re.sub(r"[-.]?\d+(\.\d+)?", "", mid).strip("-.")
+
+
+def _ver(mid):
+    return tuple(int(x) for x in re.findall(r"\d+", mid)[:3]) or (0,)
+
+
+def check_new_models():
+    """연결된(로그인·요금제 확인된) AI마다 지금 쓸 수 있는 모델을 예전 목록과 비교한다.
+    새 모델은 알림에 넣고, 사용자가 그 계열의 이전 최신 모델을 쓰고 있었으면 새 모델로 바로 바꾼다."""
+    st = settings()
+    known = st.setdefault("known_models", {})
+    news = st.setdefault("model_news", [])
+    changed = False
+    for who in chosen():
+        try:
+            if who == "liner" or not status(who, quick=True).get("ready"):
+                continue
+            ids = [m for m, *_ in models_for(who)]
+            names = {m: n for m, n, *_ in models_for(who)}
+        except Exception:
+            continue
+        if not ids:
+            continue
+        prev = known.get(who)
+        known[who] = sorted(set(ids) | set(prev or []))
+        if prev is None:                      # 처음 보는 AI: 기준만 기록
+            changed = True
+            continue
+        fresh = [m for m in ids if m not in prev]
+        if not fresh:
+            continue
+        changed = True
+        cur = (st.get("models") or {}).get(who)
+        for m in fresh:
+            item = {"who": who, "id": m, "name": names.get(m, m), "t": int(time.time()), "switched": False, "seen": False}
+            fam = _family(who, m)
+            same = [x for x in prev if _family(who, x) == fam]
+            # 자동 전환: 지금 고른 모델이 같은 계열의 (예전) 최신이었고, 새 모델이 더 높은 버전이면
+            if cur and _family(who, cur) == fam and same and cur == max(same, key=_ver) and _ver(m) > _ver(cur):
+                st.setdefault("models", {})[who] = m
+                item["switched"] = True
+                item["from"] = cur
+                cur = m
+            news.append(item)
+    if changed:
+        st["model_news"] = news[-30:]
+        save_settings(st)
+    return [n for n in st.get("model_news", []) if not n.get("seen")]
+
+
+def mark_news_seen():
+    st = settings()
+    for n in st.get("model_news", []):
+        n["seen"] = True
+    save_settings(st)
