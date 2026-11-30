@@ -265,9 +265,15 @@ INSTALL = {
     "claude": {"mac": "curl -fsSL https://claude.ai/install.sh | bash",
                "win": "irm https://claude.ai/install.ps1 | iex"},
     "codex": {"mac": "brew install --cask codex || echo 'Homebrew가 없으면 https://developers.openai.com/codex 에서 설치해 주세요'",
-              "win": "irm https://chatgpt.com/codex/install.ps1 | iex"},
+              # 윈도우 기본 PowerShell 5.1 에서는 공식 설치 스크립트가 'OSArchitecture' 오류로 멈춘다 → npm(Node) 우선, 없으면 PowerShell 7
+              "win": "if (Get-Command npm -ErrorAction SilentlyContinue) { npm install -g @openai/codex } "
+                     "elseif (Get-Command pwsh -ErrorAction SilentlyContinue) { pwsh -NoProfile -Command 'irm https://chatgpt.com/codex/install.ps1 | iex' } "
+                     "else { Write-Host 'Node.js 를 먼저 설치할게요. 끝나면 이 창을 닫고 NEO에서 다시 [설치하기]를 눌러 주세요.'; "
+                     "winget install -e --id OpenJS.NodeJS.LTS --accept-source-agreements }"},
     "gemini": {"mac": "npm install -g @google/gemini-cli || echo 'Node.js(https://nodejs.org)를 먼저 설치해 주세요'",
-               "win": "npm install -g @google/gemini-cli; if ($LASTEXITCODE) { echo 'Node.js(https://nodejs.org)를 먼저 설치해 주세요' }"},
+               "win": "if (Get-Command npm -ErrorAction SilentlyContinue) { npm install -g @google/gemini-cli } "
+                      "else { Write-Host 'Node.js 를 먼저 설치할게요. 끝나면 이 창을 닫고 NEO에서 다시 [설치하기]를 눌러 주세요.'; "
+                      "winget install -e --id OpenJS.NodeJS.LTS --accept-source-agreements }"},
 }
 
 
@@ -275,7 +281,7 @@ def login_cmd(who):
     b = bin_of(who)
     if not b:
         return None
-    q = f'"{b}"' if WIN else json.dumps(b)
+    q = f'& "{b}"' if WIN else json.dumps(b)    # PowerShell 은 따옴표만 있으면 실행하지 않고 글자로 출력한다 → & 필요
     if who == "claude":
         return f"{q} auth login"
     if who == "codex":

@@ -44,7 +44,8 @@ def extra_paths():
     if WIN:
         a = os.environ.get("APPDATA", "")
         la = os.environ.get("LOCALAPPDATA", "")
-        return [str(HOME / ".local" / "bin"), os.path.join(a, "npm"), os.path.join(la, "Programs", "Ollama"),
+        return [str(HOME / ".local" / "bin"), os.path.join(a, "npm"), os.path.join(os.environ.get("PROGRAMFILES", r"C:\Program Files"), "nodejs"),
+                os.path.join(la, "Programs", "Ollama"),
                 os.path.join(la, "Microsoft", "WinGet", "Links"), r"C:\Program Files\GitHub CLI", r"C:\Program Files\Git\cmd"]
     return [str(HOME / ".local/bin"), "/opt/homebrew/bin", "/usr/local/bin"]
 

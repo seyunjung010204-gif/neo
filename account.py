@@ -313,7 +313,12 @@ def sync_all():
     # 설정 (비밀 키 제외) — 서버 쪽이 더 새로우면 덮되, 이 컴퓨터의 키는 그대로
     r = remote.get(("settings", "main"))
     lst = SETTINGS.stat().st_mtime if SETTINGS.exists() else 0
-    if r and _ts(r["updated_at"]) > lst + 1:
+    uid = ((_load() or {}).get("user") or {}).get("id") or "x"
+    first = DATA / "data" / f".synced_{uid}"
+    # 이 컴퓨터에서 이 계정으로 처음 동기화하면, 방금 설치하며 만든 설정보다 계정에 저장된 설정을 따른다
+    rdata = (r or {}).get("data") or {}
+    useful = bool(rdata.get("ais") or rdata.get("assistant_name") or len(rdata) >= 3)   # 빈 설정으로는 덮지 않는다
+    if r and useful and (not first.exists() or _ts(r["updated_at"]) > lst + 1):
         try:
             st = json.loads(SETTINGS.read_text()) if SETTINGS.exists() else {}
         except Exception:
@@ -322,8 +327,13 @@ def sync_all():
         st = dict(r["data"], **keep)
         SETTINGS.write_text(json.dumps(st, ensure_ascii=False, indent=1))
         down += 1
-    else:
+    elif _settings_public() and (first.exists() or not useful):     # 새 컴퓨터의 빈 기본값으로 계정 설정을 덮지 않는다
         push("settings", "main", _settings_public(), updated=lst or time.time())
+    try:
+        first.parent.mkdir(parents=True, exist_ok=True)
+        first.write_text("1")
+    except Exception:
+        pass
     try:
         _req("POST", "/rest/v1/devices?on_conflict=user_id,device_id",
              [{"device_id": device_id(), "name": platform.node()[:60], "os": platform.system(), "last_seen": _iso(time.time())}],

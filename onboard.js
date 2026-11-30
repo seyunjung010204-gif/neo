@@ -252,7 +252,7 @@ async function localView(dots, opts){
 function stopPoll(){ if(window.__wp){ clearInterval(window.__wp); window.__wp=null; } }
 function toast2(m){ if(window.toast) window.toast(m); }
 function done(){ stopPoll(); finish(); }
-function finish(){ closeGate(); applyNames(); setTimeout(whatsNew,500); setTimeout(modelNews,2500); if(window.netCheck) window.netCheck(); if(window.render) try{ window.render(); }catch(e){} }
+function finish(){ closeGate(); applyNames(); if(window.loadConvs) window.loadConvs(); setTimeout(whatsNew,500); setTimeout(modelNews,2500); if(window.netCheck) window.netCheck(); if(window.render) try{ window.render(); }catch(e){} }
 
 function applyNames(){ const wm=document.querySelector('.wordmark'); if(wm) wm.textContent=NEO_NAME.toUpperCase(); document.title=NEO_NAME; }
 window.NEO_applyNames=applyNames;
