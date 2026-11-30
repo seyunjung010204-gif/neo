@@ -605,6 +605,16 @@ def browser_server():
     return {"command": sys.executable, "args": [str(Path(__file__).resolve().parent / "neo_browser.py"), str(osutil.DATA)]}
 
 
+def mcp_servers(work):
+    """이번 실행에서 AI에게 줄 NEO 도구들: 브라우저(설정에서 켠 경우), DB(이 폴더가 DB에 연결된 경우)."""
+    out = {}
+    if browser_on():
+        out["neo_browser"] = browser_server()
+    if work and (Path(work) / ".neo" / "db.json").exists():
+        out["neo_db"] = {"command": sys.executable, "args": [str(Path(__file__).resolve().parent / "neo_db.py"), str(osutil.DATA)]}
+    return out
+
+
 def _cmd(who, prompt, work, edit, images, outfile):
     if who == "claude":
         tools = "WebSearch,WebFetch,Read,Glob,Grep,Skill" + (",Edit,Write,Bash,NotebookEdit" if edit else "")
@@ -612,22 +622,22 @@ def _cmd(who, prompt, work, edit, images, outfile):
              "--model", model_of("claude"), "--effort", effort_of("claude", edit),
              "--allowedTools", tools, "--disallowedTools", DENY_BASH,
              "--permission-mode", "acceptEdits" if edit else "default"]
-        if browser_on():               # NEO 전용 브라우저 창을 직접 조작 (GPT와 같은 도구)
-            c[c.index("--allowedTools") + 1] += ",mcp__neo_browser"
-            c += ["--mcp-config", json.dumps({"mcpServers": {"neo_browser": browser_server()}})]
+        ms = mcp_servers(work)          # NEO 브라우저·DB 도구 (GPT와 같은 도구)
+        if ms:
+            c[c.index("--allowedTools") + 1] += "".join(f",mcp__{n}" for n in ms)
+            c += ["--mcp-config", json.dumps({"mcpServers": ms})]
         return c, None
     if who == "codex":
         c = [BIN["codex"], "exec", "--skip-git-repo-check", "--json", "-C", str(work), "-c", 'web_search="live"',
              "-m", model_of("codex"), "-c", 'model_reasoning_effort="%s"' % effort_of("codex", edit),
              "-s", "workspace-write" if edit else "read-only", "-o", outfile]
-        if browser_on():
-            b = browser_server()
-            c += ["-c", "mcp_servers.neo_browser.command=" + json.dumps(b["command"]),
-                  "-c", "mcp_servers.neo_browser.args=" + json.dumps(b["args"]),
-                  "-c", "mcp_servers.neo_browser.startup_timeout_sec=30",
-                  "-c", "mcp_servers.neo_browser.tool_timeout_sec=120",
-                  # NEO 브라우저 도구만 미리 허용 (도구 자체가 결제·전송·계정 변경을 금지)
-                  "-c", 'mcp_servers.neo_browser.default_tools_approval_mode="approve"']
+        for n, b in mcp_servers(work).items():
+            c += ["-c", f"mcp_servers.{n}.command=" + json.dumps(b["command"]),
+                  "-c", f"mcp_servers.{n}.args=" + json.dumps(b["args"]),
+                  "-c", f"mcp_servers.{n}.startup_timeout_sec=30",
+                  "-c", f"mcp_servers.{n}.tool_timeout_sec=120",
+                  # NEO 도구만 미리 허용 (도구 자체가 결제·전송·계정 변경·DB 삭제를 막는다)
+                  "-c", f'mcp_servers.{n}.default_tools_approval_mode="approve"']
         for im in images or []:
             c += ["-i", im]
         return c + ["-"], prompt
@@ -813,11 +823,12 @@ def browser_step(tool, a):
     return {"browser_open": f"브라우저 · 열기 {str(a.get('url', ''))[:60]}", "browser_click": f"브라우저 · 클릭 [{a.get('ref', '')}]",
             "browser_type": f"브라우저 · 입력 {str(a.get('text', ''))[:40]}", "browser_press": f"브라우저 · {a.get('key', '')} 키",
             "browser_scroll": "브라우저 · 스크롤", "browser_back": "브라우저 · 뒤로", "browser_snapshot": "브라우저 · 화면 읽기",
-            "browser_screenshot": "브라우저 · 화면 저장"}.get(tool, f"도구 · {tool}")
+            "browser_screenshot": "브라우저 · 화면 저장", "db_info": "DB · 표 확인",
+            "db_sql": f"DB · {str(a.get('query', '')).strip().splitlines()[0][:60] if a.get('query') else 'SQL'}"}.get(tool, f"도구 · {tool}")
 
 
 def _claude_step(name, a):
-    if str(name).startswith("mcp__neo_browser__"):
+    if str(name).startswith(("mcp__neo_browser__", "mcp__neo_db__")):
         return browser_step(name, a)
     f = Path(a.get("file_path") or a.get("path") or "").name
     return {"WebSearch": f"웹 검색 · {a.get('query', '')[:60]}", "WebFetch": f"웹 페이지 읽기 · {a.get('url', '')[:60]}",

@@ -167,7 +167,39 @@ def _vreq(method, path, body=None, token=None):
         raise RuntimeError(f"Vercel 오류 {e.code}: {msg}")
 
 
-def vercel_deploy(work, name, wait=90):
+def _framework(work):
+    """package.json 을 보고 Vercel 빌드 방식을 정한다 (일반 웹페이지면 빌드 없이)."""
+    try:
+        j = json.loads((Path(work) / "package.json").read_text(encoding="utf-8"))
+    except Exception:
+        return None
+    deps = {**(j.get("dependencies") or {}), **(j.get("devDependencies") or {})}
+    for k, fw in (("next", "nextjs"), ("vite", "vite"), ("react-scripts", "create-react-app"), ("astro", "astro"),
+                  ("@sveltejs/kit", "sveltekit"), ("nuxt", "nuxtjs")):
+        if k in deps:
+            return fw
+    return None
+
+
+PUBLIC_ENV = re.compile(r"^(VITE_|NEXT_PUBLIC_|PUBLIC_|REACT_APP_|NUXT_PUBLIC_)|^SUPABASE_(URL|ANON_KEY)$")
+
+
+def public_env(work):
+    out = {}
+    for name in (".env", ".env.local", ".env.production"):
+        f = Path(work) / name
+        if not f.exists():
+            continue
+        for line in f.read_text(encoding="utf-8", errors="ignore").splitlines():
+            if "=" in line and not line.lstrip().startswith("#"):
+                k, v = line.split("=", 1)
+                k = k.strip()
+                if PUBLIC_ENV.match(k):
+                    out[k] = v.strip().strip('"').strip("'")
+    return out
+
+
+def vercel_deploy(work, name, wait=240):
     token = vercel_token()
     if not token:
         raise RuntimeError("설정에 Vercel 토큰이 없습니다")
@@ -177,8 +209,12 @@ def vercel_deploy(work, name, wait=90):
         files.append({"file": str(p.relative_to(work)), "data": base64.b64encode(p.read_bytes()).decode(), "encoding": "base64"})
     rec = record(work)
     proj = rec.get("vercel_project") or slug(name)
-    d = _vreq("POST", "/v13/deployments?skipAutoDetectionConfirmation=1",
-              {"name": proj, "files": files, "target": "production", "projectSettings": {"framework": None}}, token)
+    body = {"name": proj, "files": files, "target": "production", "projectSettings": {"framework": _framework(work)}}
+    env = public_env(work)
+    if env:                 # 공개해도 되는 값만 (VITE_·NEXT_PUBLIC_·SUPABASE_URL/ANON_KEY 등)
+        body["env"] = env
+        body["build"] = {"env": env}
+    d = _vreq("POST", "/v13/deployments?skipAutoDetectionConfirmation=1", body, token)
     did, url = d.get("id"), "https://" + d.get("url", "")
     t0 = time.time()
     while did and time.time() - t0 < wait:

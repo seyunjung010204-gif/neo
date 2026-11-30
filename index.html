@@ -242,14 +242,14 @@ body.native .app.collapsed .toolbar{padding-left:84px}
   background:radial-gradient(40% 50% at 30% 40%,rgba(94,92,230,.16),transparent 70%),radial-gradient(35% 45% at 70% 30%,rgba(191,90,242,.13),transparent 70%),
   radial-gradient(30% 40% at 55% 70%,rgba(64,200,224,.10),transparent 70%);filter:blur(10px)}
 /* NEO 구슬 — 반투명 유리 속에서 빛 안개가 천천히 소용돌이치는 신비한 구 */
-.neo-orb{width:64px;height:64px;border-radius:50%;margin:0 0 18px;position:relative;overflow:hidden;isolation:isolate;
+.neo-orb{width:64px;height:64px;border-radius:50%;margin:0 0 18px;position:relative;overflow:hidden;isolation:isolate;transform:translateZ(0);
   background:radial-gradient(circle at 50% 55%,rgba(150,140,255,.10),rgba(120,110,255,.22) 62%,rgba(190,170,255,.42) 100%);
-  backdrop-filter:blur(6px) saturate(1.4);-webkit-backdrop-filter:blur(6px) saturate(1.4);
   box-shadow:inset 0 0 0 1px rgba(255,255,255,.55),inset 0 -8px 18px rgba(120,90,255,.30),inset 0 6px 14px rgba(255,255,255,.35),
     0 0 26px rgba(124,110,255,.40),0 0 64px rgba(255,111,181,.18);animation:orbBreath 5.5s ease-in-out infinite}
 .neo-orb i,.neo-orb i::after{position:absolute;border-radius:50%;pointer-events:none}
 .neo-orb i{inset:-28%;background:conic-gradient(from 0deg,rgba(94,92,230,0) 0deg,rgba(124,108,255,.85) 70deg,rgba(255,111,181,.55) 150deg,rgba(94,92,230,0) 200deg,rgba(64,200,224,.65) 280deg,rgba(94,92,230,0) 360deg);
-  filter:blur(9px);opacity:.78;mix-blend-mode:screen;animation:orbSpin 14s linear infinite}
+  filter:blur(9px);opacity:.78;mix-blend-mode:screen;animation:orbSpin 14s linear infinite;
+  clip-path:circle(32% at 50% 50%);-webkit-clip-path:circle(32% at 50% 50%)}
 .neo-orb i::after{content:"";inset:22%;background:conic-gradient(from 180deg,rgba(255,255,255,0),rgba(200,190,255,.75),rgba(255,255,255,0) 120deg,rgba(255,160,220,.5) 220deg,rgba(255,255,255,0));
   filter:blur(6px);animation:orbSpin 9s linear infinite reverse}
 .neo-orb b{position:absolute;inset:0;border-radius:50%;pointer-events:none;
@@ -396,7 +396,7 @@ pre.diff .dc{color:#7a6ff0}pre.diff .dh{color:var(--text2,#888)}pre.diff .df{fon
 #splash .sp-fill{position:absolute;inset:0;background:var(--grad);display:grid;place-items:center;clip-path:circle(150% at 50% 30%)}
 #splash .sp-word{font:800 clamp(48px,11vw,120px)/1 -apple-system,"SF Pro Display",sans-serif;letter-spacing:.18em;color:#fff;text-shadow:0 8px 40px rgba(0,0,0,.18)}
 #gate{position:fixed;inset:0;z-index:9000;background:var(--bg);overflow:auto;display:flex;flex-direction:column;align-items:center;padding:calc(30vh - 32px) 16px 40px}
-#gate .g-orb{flex:none;margin:0;animation:gdrop 2.6s ease-in-out infinite}
+#gate .g-orb{flex:none;margin:0}
 @keyframes gdrop{0%,100%{border-radius:50%;transform:scale(1)}40%{border-radius:47% 53% 52% 48%/52% 46% 54% 48%;transform:scale(1.03)}70%{border-radius:52% 48% 46% 54%/48% 54% 46% 52%;transform:scale(.985)}}
 @media (prefers-reduced-motion: reduce){#gate .g-orb{animation:none}}
 #gate .g-card{width:min(520px,100%);margin-top:22px;text-align:left}
@@ -444,6 +444,24 @@ pre.diff .dc{color:#7a6ff0}pre.diff .dh{color:var(--text2,#888)}pre.diff .df{fon
 @media (max-width:560px){#gate .g-social{grid-template-columns:1fr}#gate .g-conn{flex-wrap:wrap}#gate .g-key{width:100%}}
 .sub2{color:var(--text2,#888);font-size:12px}
 .sinput,.panel .sinput{width:170px;flex:none;height:28px;border-radius:7px;border:.5px solid var(--line,rgba(0,0,0,.2));padding:0 8px;background:var(--fill2);color:var(--text);font-size:13px}
+.appsheet .cps-body{display:flex;flex-direction:column;gap:8px}
+.app-top{display:flex;align-items:center;gap:8px;font-size:13px;color:var(--text2,#888)}
+.app-dot{width:8px;height:8px;border-radius:50%;background:#aaa}.app-dot.ok{background:#34c759}.app-dot.wait{background:#ff9f0a;animation:orbBreath 1.4s ease-in-out infinite}.app-dot.bad{background:#ff453a}
+.app-url{font-size:12px;color:var(--accent,#0a84ff);text-decoration:none}
+.app-body{flex:1;min-height:360px;display:flex}.app-body .pvframe{flex:1;width:100%}
+.app-wait{margin:auto;display:flex;flex-direction:column;align-items:center;gap:12px;text-align:center;max-width:420px;font-size:14px;line-height:1.6}
+.neo-orb.sm{width:64px;height:64px}
+.app-logd summary{cursor:pointer;font-size:12px;color:var(--text2,#888)}.app-log{max-height:180px;overflow:auto;font-size:11px;background:var(--fill2);border-radius:8px;padding:8px;white-space:pre-wrap;margin:6px 0 0}
+.dbsheet .cps-panel{max-width:520px}
+.db-p{font-size:14px;line-height:1.6;margin:4px 0 12px}
+.db-opt,.db-proj{display:flex;gap:12px;align-items:center;width:100%;text-align:left;padding:12px;margin:0 0 8px;border-radius:12px;border:.5px solid var(--line,rgba(0,0,0,.15));background:var(--fill2);color:var(--text);cursor:pointer;font:inherit}
+.db-opt:hover:not(:disabled),.db-proj:hover:not(:disabled){border-color:var(--accent,#0a84ff)}.db-opt:disabled{opacity:.55;cursor:default}
+.db-opt span,.db-proj span{display:block;font-size:12px;color:var(--text2,#888);margin-top:2px}
+.db-proj{flex-direction:column;align-items:flex-start;gap:0;padding:10px 12px}
+.db-ic{font-size:22px;width:32px;text-align:center}
+.db-cur{display:flex;gap:12px;align-items:center;padding:12px;border-radius:12px;background:var(--fill2)}
+.db-row{display:flex;justify-content:flex-end}
+.cpsheet .g-btn{height:36px;border-radius:10px;padding:0 18px;font-size:14px;font-weight:600;background:var(--accent,#0a84ff);color:#fff;border:0;cursor:pointer}.cpsheet .g-btn.ghost{background:var(--fill2);color:var(--text)}
 </style>
 </head>
 <body>
@@ -532,6 +550,7 @@ pre.diff .dc{color:#7a6ff0}pre.diff .dh{color:var(--text2,#888)}pre.diff .df{fon
   <div class="opt" style="display:none"><span>쉬운 질문도 항상 Nexus 회의</span><input type="checkbox" id="alwaysMeet" class="sw"></div>
   <div class="opt"><span>인터넷이 있어도 로컬로만 쓰기</span><input type="checkbox" id="forceOff" class="sw"></div>
   <div class="opt admin-only"><span>GitHub<br><small id="ghHint" style="color:var(--text2,#888);font-size:12px">확인 중…</small></span><button class="msel" id="ghCheck" style="width:auto;padding:0 10px">다시 확인</button></div>
+  <div class="opt admin-only"><span>Supabase 토큰<br><small style="color:var(--text2,#888);font-size:12px">만든 앱에 인터넷 DB 연결 · supabase.com → Account → Access Tokens</small></span><input id="sbTok" type="password" placeholder="입력 안 됨" autocomplete="off" style="width:170px;height:28px;border-radius:7px;border:.5px solid var(--line,rgba(0,0,0,.2));padding:0 8px;background:var(--fill2);color:var(--text);font-size:13px"></div>
   <div class="opt admin-only"><span>Vercel 토큰<br><small style="color:var(--text2,#888);font-size:12px">웹사이트 공개용 · vercel.com → Settings → Tokens</small></span><input id="vcTok" type="password" placeholder="입력 안 됨" autocomplete="off" style="width:170px;height:28px;border-radius:7px;border:.5px solid var(--line,rgba(0,0,0,.2));padding:0 8px;background:var(--fill2);color:var(--text);font-size:13px"></div>
   <div class="opt admin-only"><span>TMAP 앱 키 (대중교통)<br><small id="tmHint" style="color:var(--text2,#888);font-size:12px">버스·지하철 길찾기 · SK Open API</small></span><input id="tmKey" type="password" placeholder="입력 안 됨" autocomplete="off" style="width:170px;height:28px;border-radius:7px;border:.5px solid var(--line,rgba(0,0,0,.2));padding:0 8px;background:var(--fill2);color:var(--text);font-size:13px"></div>
   <div class="opt admin-only"><span>TMAP 하루 한도<br><small style="color:var(--text2,#888);font-size:12px">넘으면 자동으로 멈추고 네이버 지도 버튼으로 대신해요</small></span><input id="tmDaily" type="number" min="1" max="1000" style="width:80px;height:28px;border-radius:7px;border:.5px solid var(--line,rgba(0,0,0,.2));padding:0 8px;background:var(--fill2);color:var(--text);font-size:13px"></div>
@@ -1063,6 +1082,8 @@ initModelSel();
 api('/api/settings').then(r=>r.json()).then(x=>{ $('#nvId').value=x.naver_id||''; $('#nvSec').placeholder=x.naver_secret_set?'저장됨 (바꾸려면 입력)':'입력 안 됨'; }).catch(()=>{});
 async function ghStatus(){ try{ const r=await (await api('/api/publish/status')).json(); $('#ghHint').innerHTML=r.github_user?('로그인됨: <b>'+esc(r.github_user)+'</b>'):(r.gh_installed?'로그인 필요 · 터미널에서 <code>gh auth login</code> 한 번 실행':'GitHub 도구(gh)가 없어요'); }catch(e){} }
 $('#ghCheck').onclick=ghStatus;
+api('/api/settings').then(r=>r.json()).then(x=>{ $('#sbTok').placeholder=x.supabase_set?'저장됨 (바꾸려면 입력)':'입력 안 됨'; }).catch(()=>{});
+$('#sbTok').onchange=async()=>{ const v=$('#sbTok').value.trim(); await api('/api/settings',{method:'POST',body:JSON.stringify({supabase:{token:v}})}); $('#sbTok').value=''; $('#sbTok').placeholder=v?'저장됨 (바꾸려면 입력)':'입력 안 됨'; toast(v?'Supabase 토큰을 저장했어요':'Supabase 토큰을 지웠어요'); };
 api('/api/settings').then(r=>r.json()).then(x=>{ $('#vcTok').placeholder=x.vercel_set?'저장됨 (바꾸려면 입력)':'입력 안 됨'; }).catch(()=>{});
 $('#vcTok').onchange=async()=>{ const v=$('#vcTok').value.trim(); await api('/api/settings',{method:'POST',body:JSON.stringify({vercel:{token:v}})}); $('#vcTok').value=''; $('#vcTok').placeholder=v?'저장됨 (바꾸려면 입력)':'입력 안 됨'; toast(v?'Vercel 토큰을 저장했어요':'Vercel 토큰을 지웠어요'); };
 api('/api/settings').then(r=>r.json()).then(x=>{ $('#nsId').value=x.naver_search_id||''; $('#nsSec').placeholder=x.naver_search_secret_set?'저장됨 (바꾸려면 입력)':'입력 안 됨'; }).catch(()=>{});
@@ -1232,10 +1253,12 @@ function cpCard(p){
   const add=p.files.reduce((a,f)=>a+(f.add||0),0), del=p.files.reduce((a,f)=>a+(f.del||0),0);
   const st={new:'새 파일',deleted:'삭제',modified:'수정'};
   box.innerHTML=`<div class="cp-h"><span class="cp-t">${p.files.length}개 파일 변경</span><span class="cp-add">+${add}</span><span class="cp-del">−${del}</span><span class="cp-sp"></span>
-    ${(p.html||[]).length?'<button class="cp-b cp-prev">▶ 미리보기</button>':''}<button class="cp-b cp-diff">변경 보기</button><button class="cp-b cp-pub" title="GitHub에 올리거나 웹사이트로 공개">☁ 올리기</button><button class="cp-b cp-undo" title="이 요청을 보내기 전 상태로 파일을 되돌려요">↶ 되돌리기</button></div>
+    ${(p.html||[]).length?'<button class="cp-b cp-prev">▶ 미리보기</button>':''}<button class="cp-b cp-run" title="만든 앱을 실제로 띄워 봐요 (Vite·Next·Flask·Streamlit·웹페이지)">▶ 앱 실행</button><button class="cp-b cp-db" title="만든 앱에 데이터베이스 연결">🗄 DB</button><button class="cp-b cp-diff">변경 보기</button><button class="cp-b cp-pub" title="GitHub에 올리거나 웹사이트로 공개">☁ 올리기</button><button class="cp-b cp-undo" title="이 요청을 보내기 전 상태로 파일을 되돌려요">↶ 되돌리기</button></div>
     <div class="cp-list">${p.files.slice(0,12).map(f=>`<button class="cp-f" data-path="${esc(f.path)}"><span class="cp-st ${f.status}">${st[f.status]||''}</span><span class="cp-fn">${esc(f.path)}</span>${f.add!=null?`<span class="cp-add">+${f.add}</span><span class="cp-del">−${f.del}</span>`:'<span class="cp-del">바이너리</span>'}</button>`).join('')}${p.files.length>12?`<div class="cp-more">외 ${p.files.length-12}개</div>`:''}</div>
     ${p.published?`<div class="cp-note">${p.published.map(x=>`<span>${esc(x.label)}</span> <a href="${esc(x.url)}" target="_blank" rel="noopener">${esc(x.url.replace(/^https:\/\//,''))}</a>`).join(' · ')}</div>`:''}
     ${p.restored?`<div class="cp-note">↶ 이 요청 전으로 되돌렸어요 <button class="cp-b cp-redo">되돌리기 취소</button></div>`:''}`;
+  box.querySelector('.cp-run').onclick=()=>runApp({wid:p.wid});
+  box.querySelector('.cp-db').onclick=()=>dbPanel({wid:p.wid});
   box.querySelector('.cp-diff').onclick=()=>showDiff(p);
   box.querySelectorAll('.cp-f').forEach(b=>b.onclick=()=>showDiff(p,b.dataset.path));
   const pv=box.querySelector('.cp-prev'); if(pv) pv.onclick=()=>showPreview(p.wid,p.html[0],p.html);
@@ -1262,6 +1285,64 @@ function showPreview(wid,path,all){
   sh.querySelector('.cps-re').onclick=()=>{ const f=sh.querySelector('iframe'); f.src=f.src; };
   sh.querySelector('.cps-open').onclick=()=>{ window.open(location.origin+url,'_blank'); };
   const pk=sh.querySelector('.cps-pick'); if(pk) pk.onchange=()=>showPreview(wid,pk.value,all); }
+
+// ---------------------------------------------------------------- 앱 실행 · DB 연결 (Replit·Bolt 방식)
+function appWhere(w){ return w||{folder:folder||'',conv:conv?conv.id:''}; }
+async function runApp(w){ w=appWhere(w);
+  const post=(u,b)=>api(u,{method:'POST',body:JSON.stringify(Object.assign({},w,b||{}))}).then(x=>x.json());
+  let r=await post('/api/app/start'); if(!r.ok){ toast(r.error||'실행하지 못했어요'); return; }
+  const sh=sheet('▶ 앱 실행 · '+esc(r.label||''),`<div class="app-top"><span class="app-dot"></span><span class="app-ph">준비 중…</span><span class="cp-sp"></span><a class="app-url" target="_blank" rel="noopener"></a></div>
+    <div class="app-body"><div class="app-wait"><div class="neo-orb sm"><i></i><b></b></div><div class="app-msg">앱을 띄우는 중이에요</div></div></div>
+    <details class="app-logd"><summary>실행 기록</summary><pre class="app-log"></pre></details>`,
+    '<button class="cp-b app-re">새로고침</button><button class="cp-b app-open">브라우저로 열기</button><button class="cp-b app-stop">멈추기</button>');
+  sh.classList.add('wide','appsheet');
+  let shown='', timer=0;
+  const tick=async()=>{ if(!document.body.contains(sh)) return; let s;
+    try{ s=await (await api('/api/app/status?'+new URLSearchParams(w))).json(); }catch(e){ timer=setTimeout(tick,1500); return; }
+    sh.querySelector('.app-ph').textContent=s.phase||''; sh.querySelector('.app-dot').className='app-dot '+(s.ready?'ok':s.state==='running'?'wait':'bad');
+    const lg=sh.querySelector('.app-log'); const atEnd=lg.scrollTop+lg.clientHeight>=lg.scrollHeight-8; lg.textContent=(s.log||[]).join('\n'); if(atEnd) lg.scrollTop=lg.scrollHeight;
+    const a=sh.querySelector('.app-url'); if(s.url){ a.href=s.url; a.textContent=s.url.replace('http://',''); }
+    const body=sh.querySelector('.app-body');
+    if(s.error==='NODE_MISSING'){ if(shown!=='node'){ shown='node'; body.innerHTML=`<div class="app-wait"><div class="app-msg"><b>Node.js 가 필요해요</b><br>이 앱(${esc(s.label||'')})은 Node.js 로 실행돼요. 한 번만 설치하면 돼요.</div><button class="g-btn app-node">Node.js 설치하기</button><div class="sub2">터미널이 열리면 안내대로 진행한 뒤, 다시 ▶ 앱 실행을 눌러 주세요</div></div>`;
+        body.querySelector('.app-node').onclick=()=>post('/api/app/install-node').then(()=>toast('터미널에서 설치를 진행해 주세요')); } return; }
+    if(s.ready&&shown!==s.url){ shown=s.url; body.innerHTML=`<iframe class="pvframe" src="${esc(s.url)}"></iframe>`; }
+    else if(!s.ready&&s.state!=='running'&&shown!=='end'){ shown='end'; sh.querySelector('.app-logd').open=true; body.innerHTML=`<div class="app-wait"><div class="app-msg">${esc(s.phase||'멈췄어요')}</div><div class="sub2">아래 실행 기록을 AI에게 보여 주면 고쳐 줘요</div><button class="g-btn app-ask">AI에게 고쳐 달라고 하기</button></div>`;
+      body.querySelector('.app-ask').onclick=()=>{ sh.remove(); const ta=(typeof composer!=='undefined'&&composer&&composer.querySelector('textarea'))||document.querySelector('textarea'); if(ta){ ta.value='앱을 실행했더니 이런 오류가 나요. 고쳐 주세요:\n```\n'+(s.log||[]).slice(-30).join('\n')+'\n```'; ta.dispatchEvent(new Event('input')); ta.focus(); } }; }
+    timer=setTimeout(tick,s.ready?4000:1200); };
+  tick();
+  sh.querySelector('.app-re').onclick=()=>{ const f=sh.querySelector('iframe'); if(f) f.src=f.src; };
+  sh.querySelector('.app-open').onclick=()=>{ const a=sh.querySelector('.app-url'); if(a.href) window.open(a.href,'_blank'); };
+  sh.querySelector('.app-stop').onclick=async()=>{ await post('/api/app/stop'); clearTimeout(timer); sh.remove(); toast('앱을 멈췄어요'); }; }
+
+async function dbPanel(w){ w=appWhere(w);
+  const post=(u,b)=>api(u,{method:'POST',body:JSON.stringify(Object.assign({},w,b||{}))}).then(x=>x.json());
+  const sh=sheet('🗄 데이터베이스 연결','<div class="merr">확인 중…</div>'); sh.classList.add('dbsheet');
+  const body=sh.querySelector('.cps-body');
+  const draw=async()=>{ let s={}; try{ s=await (await api('/api/db/status?'+new URLSearchParams(w))).json(); }catch(e){}
+    if(!s.folder){ body.innerHTML='<div class="merr">작업 폴더가 아직 없어요. 먼저 AI에게 앱을 만들어 달라고 하거나 폴더를 골라 주세요.</div>'; return; }
+    if(s.db){ const d=s.db; body.innerHTML=`<div class="db-cur"><div class="db-ic">${d.type==='sqlite'?'📁':'☁'}</div><div><b>${d.type==='sqlite'?'SQLite (이 컴퓨터 파일)':'Supabase (인터넷 DB)'}</b><div class="sub2">${esc(d.type==='sqlite'?d.path:d.url)}</div></div></div>
+      <p class="db-p">이제 AI에게 <b>"회원 표 만들어 줘"</b>, <b>"게시글 저장되게 해 줘"</b>처럼 말하면 AI가 직접 표를 만들고 앱 코드에 연결해요.</p>
+      <div class="db-row"><button class="g-btn db-off ghost">연결 끊기</button></div>`;
+      body.querySelector('.db-off').onclick=async()=>{ if(!confirm('이 앱과 DB 연결을 끊을까요?\n(DB 안의 데이터는 지우지 않아요)')) return; await post('/api/db/disconnect'); draw(); }; return; }
+    body.innerHTML=`<p class="db-p">만든 앱이 데이터를 저장할 곳을 골라 주세요.</p>
+      <button class="db-opt" data-t="sqlite"><div class="db-ic">📁</div><div><b>SQLite · 바로 쓰기</b><span>설정 없이 이 컴퓨터에 파일로 저장해요. 연습·개인용 앱에 좋아요.</span></div></button>
+      <button class="db-opt" data-t="supabase" ${s.supabase_set?'':'disabled'}><div class="db-ic">☁</div><div><b>Supabase · 인터넷 DB</b><span>${s.supabase_set?'로그인·여러 사람이 쓰는 앱, 웹사이트로 공개할 앱에 좋아요 (무료 플랜 있음).':'⚙ 설정에 Supabase 토큰을 넣으면 쓸 수 있어요.'}</span></div></button>
+      <div class="db-sb"></div>`;
+    body.querySelector('[data-t=sqlite]').onclick=async()=>{ const r=await post('/api/db/connect',{type:'sqlite'}); if(!r.ok){ toast(r.error); return; } toast('SQLite 를 연결했어요'); draw(); };
+    const sb=body.querySelector('[data-t=supabase]'); if(sb) sb.onclick=()=>sbPick(body.querySelector('.db-sb'),post,draw); };
+  draw(); }
+async function sbPick(el,post,done){ el.innerHTML='<div class="merr">Supabase 프로젝트를 불러오는 중…</div>';
+  const r=await post('/api/db/projects'); if(!r.ok){ el.innerHTML=`<div class="merr">${esc(r.error)}</div>`; return; }
+  el.innerHTML=`<div class="lmh">연결할 프로젝트</div>${r.projects.map(p=>`<button class="db-proj" data-ref="${esc(p.ref)}"><b>${esc(p.name)}</b><span>${esc(p.region||'')} · ${p.status==='ACTIVE_HEALTHY'?'사용 가능':esc(p.status||'')}</span></button>`).join('')||'<div class="sub2">아직 프로젝트가 없어요</div>'}
+    <button class="db-proj db-new"><b>＋ 새 프로젝트 만들기</b><span>서울 지역 · 무료 플랜은 계정당 2개까지</span></button>`;
+  el.querySelectorAll('.db-proj[data-ref]').forEach(b=>b.onclick=async()=>{ b.disabled=true; toast('연결하는 중…'); const x=await post('/api/db/connect',{type:'supabase',ref:b.dataset.ref}); b.disabled=false; if(!x.ok){ toast(x.error); alert(x.error); return; } toast('Supabase 를 연결했어요'); done(); });
+  el.querySelector('.db-new').onclick=async()=>{ const org=(r.orgs[0]||{}).id; if(!org){ alert('Supabase 조직이 없어요. supabase.com 에서 먼저 만들어 주세요.'); return; }
+    const name=prompt('새 Supabase 프로젝트 이름 (영어·숫자·-)',((conv&&conv.title)||'neo-app').toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'')||'neo-app'); if(!name) return;
+    if(!confirm(`Supabase 계정(${esc((r.orgs[0]||{}).name||'')})에 새 프로젝트 "${name}"를 만들까요?\n\n· 무료 플랜은 계정당 2개까지예요 (유료 플랜이면 요금이 붙을 수 있어요)\n· 준비에 1~2분 걸려요`)) return;
+    const c=await post('/api/db/create',{name,org}); if(!c.ok){ alert(c.error); return; }
+    el.innerHTML='<div class="merr">프로젝트를 준비하는 중이에요 (1~2분)…</div>';
+    for(let i=0;i<60;i++){ await new Promise(z=>setTimeout(z,5000)); const st=await post('/api/db/project-status',{ref:c.ref}); if(st.status==='ACTIVE_HEALTHY'){ const x=await post('/api/db/connect',{type:'supabase',ref:c.ref}); if(x.ok){ toast('새 Supabase 프로젝트를 연결했어요'); done(); } else alert(x.error); return; } }
+    el.innerHTML='<div class="merr">아직 준비 중이에요. 잠시 뒤 다시 열어 주세요.</div>'; }; }
 
 // ---------------------------------------------------------------- @파일 언급 (Cursor 방식)
 let MFILES={key:'',t:0,list:[]}, MSEL=0, MITEMS=[];

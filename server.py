@@ -864,6 +864,8 @@ import account
 import osutil
 import providers
 import updater
+import devserver
+import appdb
 
 
 def datetime_now():
@@ -1085,6 +1087,23 @@ def pick_helpers(others, task, n=1, skip=()):
     order = [w for w in ROLE_ORDER.get(task, providers.ORDER) if w in others and w not in skip]
     order += [w for w in others if w not in order and w not in skip]
     return order[:n]
+
+
+
+def work_from(q):
+    """요청의 folder(직접 고른 폴더) 또는 conv(대화 임시 폴더) → 작업 폴더."""
+    fo = os.path.expanduser(q.get("folder") or "")
+    if q.get("wid") and checkpoints.work_of(str(q.get("wid"))):
+        w = checkpoints.work_of(str(q.get("wid"))).resolve()
+    elif fo and os.path.isdir(fo):
+        w = Path(fo).resolve()
+    elif q.get("conv"):
+        w = WORK / safe_id(q.get("conv"))
+    else:
+        return None
+    if w in (HOME, WORK, HOME / "Desktop", HOME / "Documents") or not w.is_dir():
+        return None
+    return w
 
 
 def fact_check_on():
@@ -1338,6 +1357,13 @@ class CloudRun:
         strict = fact_check_on()
         if strict:
             ctx += "\n\n" + FACT_RULES
+        dbn = appdb.prompt_note(self.work)
+        if dbn:
+            ctx += "\n\n" + dbn
+        if devserver.detect(self.work) or kind == "code":
+            ctx += ("\n\n[앱 실행] 개발 서버(npm run dev·flask run·streamlit 등)를 직접 켜 두지 않는다 — 끝나지 않아 작업이 멈춘다. "
+                    "확인은 빌드(npm run build)·테스트·짧게 실행하고 끄는 명령으로 한다. 사용자는 NEO 의 '▶ 앱 실행' 버튼으로 앱을 띄워 본다. "
+                    "웹앱을 새로 만들면 package.json 에 dev 스크립트(Vite 권장)를, 파이썬 앱이면 requirements.txt 와 app.py 를 둔다.")
         if cloud.browser_on():
             ctx += ("\n\n[브라우저] Claude·GPT는 NEO 브라우저 도구(browser_open·browser_click·browser_type·browser_screenshot 등)로 "
                     "실제 웹 페이지를 열어 조작하고 확인할 수 있다. 로그인이 필요하거나 화면을 직접 봐야 하는 일, 만든 웹페이지 검사에 쓴다. "
@@ -1609,6 +1635,13 @@ class H(BaseHTTPRequestHandler):
             return self.send_json({"hardware": hw, "models": providers.local_recommend(hw), "installed": have,
                                    "ollama": running, "ollama_installed": bool(osutil.which("ollama", "/Applications/Ollama.app/Contents/Resources/ollama")),
                                    "local_models": lm, "pulls": PULLS})
+        if p in ("/api/app/status", "/api/db/status"):
+            q = dict(urllib.parse.parse_qsl(urllib.parse.urlparse(self.path).query))
+            w = work_from(q)
+            if not w:
+                return self.send_json({"state": "idle", "runnable": False, "db": None, "folder": False})
+            return self.send_json({**devserver.status(w), "db": appdb.conf(w), "folder": True,
+                                   "supabase_set": bool(appdb.token())})
         if p == "/api/ai/news":
             try:
                 news = providers.check_new_models()
@@ -1737,6 +1770,7 @@ class H(BaseHTTPRequestHandler):
             st["detected"] = (loc or {}).get("city", "")
             st["detected_src"] = (loc or {}).get("src", "")
             st["vercel_set"] = bool((st.pop("vercel", None) or {}).get("token"))
+            st["supabase_set"] = bool((st.pop("supabase", None) or {}).get("token"))
             tm = st.pop("tmap", None) or {}
             st["tmap_set"] = bool(tm.get("key"))
             st["tmap_daily"] = cloud.tmap_conf()[1]
@@ -1820,6 +1854,35 @@ class H(BaseHTTPRequestHandler):
     def do_POST(self):
         if self.path == "/api/chat":
             return self.chat()
+        if self.path.startswith(("/api/app/", "/api/db/")):
+            b = self.body()
+            w = work_from(b)
+            act = self.path.split("/")[-1]
+            try:
+                if act == "install-node":
+                    cmd = devserver.NODE_INSTALL["win" if osutil.WIN else "mac"]
+                    providers.open_terminal(cmd)
+                    return self.send_json({"ok": True})
+                if self.path == "/api/db/projects":
+                    return self.send_json({"ok": True, **appdb.projects()})
+                if self.path == "/api/db/create":
+                    return self.send_json({"ok": True, **appdb.create_project(b.get("name"), b.get("org"), b.get("region") or "ap-northeast-2")})
+                if self.path == "/api/db/project-status":
+                    return self.send_json({"ok": True, "status": appdb.project_status(b.get("ref"))})
+                if not w:
+                    return self.send_json({"ok": False, "error": "작업 폴더가 없어요 — 먼저 대화에서 무언가를 만들거나 폴더를 골라 주세요"})
+                if self.path == "/api/app/start":
+                    return self.send_json(devserver.start(w))
+                if self.path == "/api/app/stop":
+                    return self.send_json(devserver.stop(w))
+                if self.path == "/api/db/connect":
+                    c = appdb.connect_sqlite(w) if b.get("type") == "sqlite" else appdb.connect_supabase(w, b.get("ref"))
+                    return self.send_json({"ok": True, "db": c})
+                if self.path == "/api/db/disconnect":
+                    return self.send_json(appdb.disconnect(w))
+            except Exception as e:
+                return self.send_json({"ok": False, "error": str(e)})
+            return self.send_json({"ok": False, "error": "not found"}, 404)
         if self.path == "/api/ai/news/seen":
             providers.mark_news_seen()
             return self.send_json({"ok": True})
@@ -2125,6 +2188,8 @@ class H(BaseHTTPRequestHandler):
                 f = UDATA / ".force_offline"
                 f.touch() if body.pop("force_offline") else (f.unlink() if f.exists() else None)
                 cloud._net["t"] = 0
+            if isinstance(body.get("supabase"), dict) and "token" in body["supabase"]:
+                st["supabase"] = {"token": str(body["supabase"]["token"] or "").strip()}
             if isinstance(body.get("vercel"), dict) and "token" in body["vercel"]:
                 st["vercel"] = {"token": str(body["vercel"]["token"] or "").strip()}
             if isinstance(body.get("tmap"), dict):
@@ -2436,6 +2501,8 @@ if __name__ == "__main__":
             time.sleep(1200)
     threading.Thread(target=_model_watch, daemon=True).start()
     print(f"Local Claude 실행 중 → http://localhost:{PORT}  (종료: Ctrl+C)")
+    import atexit
+    atexit.register(devserver.stop_all)
     try:
         srv.serve_forever()
     except KeyboardInterrupt:

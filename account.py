@@ -18,7 +18,7 @@ CONV = DATA / "data" / "conversations"
 SETTINGS = DATA / "settings.json"
 
 # 서버로 올리지 않는 설정 (비밀 키 · 이 컴퓨터 전용 값)
-SECRET_KEYS = {"naver_map", "naver_search", "tmap", "vercel", "liner", "api_keys"}
+SECRET_KEYS = {"naver_map", "naver_search", "tmap", "vercel", "liner", "api_keys", "supabase"}
 LOCAL_ONLY = {"city", "work_dir", "user_name", "blocked_models", "local_models"}
 
 _PKCE = {}
