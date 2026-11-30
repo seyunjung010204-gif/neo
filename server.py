@@ -1,0 +1,2117 @@
+#!/usr/bin/env python3
+"""Local Claude — 오프라인 Claude 스타일 채팅 UI 서버 (Python 표준 라이브러리만 사용).
+
+실행:  python3 ~/local-claude/server.py      ->  http://localhost:8787
+기능:  스트리밍 채팅 · 스킬 · 확장 사고 · 이미지 인식 · 파이썬 실행 도구(PPT/PDF/Word/Excel 생성) · 파일 다운로드
+"""
+import json, mimetypes, os, re, subprocess, sys, time, urllib.request, urllib.error, urllib.parse
+from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
+from pathlib import Path
+
+HOME = Path.home()
+APP = Path(__file__).resolve().parent
+import osutil as _ou
+UDATA = _ou.DATA
+DATA = UDATA / "data" / "conversations"
+WORK = UDATA / "workspace"                   # 대화별 작업 폴더 (만든 파일이 여기 저장됨)
+TOOLKIT = APP / "toolkit"
+CONFIG = HOME / ".claude-local"            # 오프라인용 Claude 설정 (프로필·스킬)
+SKILLS = CONFIG / "skills"
+OLLAMA = os.environ.get("OLLAMA_HOST_URL", "http://localhost:11434")
+PORT = int(os.environ.get("LOCAL_CLAUDE_PORT", "8787"))
+CTX = int(os.environ.get("OLLAMA_CONTEXT_LENGTH", "32768"))
+MAX_TOOL_STEPS = 14
+MAX_CODE_STEPS = 30
+for d in (DATA, WORK):
+    d.mkdir(parents=True, exist_ok=True)
+if not SKILLS.exists() and (APP / "skills_default").exists():      # 배포판 첫 실행: 기본 스킬을 사용자 폴더로
+    import shutil as _sh
+    _sh.copytree(APP / "skills_default", SKILLS)
+    for _f in SKILLS.rglob("*.md"):
+        _t = _f.read_text(encoding="utf-8")
+        if "{NEO_TOOLKIT}" in _t:
+            _f.write_text(_t.replace("{NEO_TOOLKIT}", str(TOOLKIT)), encoding="utf-8")
+
+BASE_PROMPT = """너는 'Studio' — 사용자의 Mac 안에서만 돌아가는 개인 작업 도구다. 인터넷 없이 동작한다.
+- 인사말, 자기소개, "도와드릴게요", "AI로서" 같은 말 없이 바로 결과부터 준다.
+- 답변은 마크다운으로, 핵심부터 간결하게. 필요할 때만 제목·표·목록을 쓴다.
+- 모르는 것은 모른다고 말하고, 지어내지 않는다.
+- 오늘 날짜: {today}
+"""
+
+TOOL_PROMPT = """# 도구 사용
+너는 사용자의 Mac에서 파일을 읽고·고치고·만들고, 파이썬을 실행할 수 있다.
+**작업 폴더: {work}** — 상대 경로는 모두 이 폴더 기준이다.{folder_note}
+
+- 폴더 내용을 모르면 먼저 list_dir(".") 또는 search_files 로 확인한다. 추측으로 파일 이름을 만들지 않는다.
+- 파일 내용은 read_file 로 읽는다 (코드, md, csv, txt, ipynb, pdf, docx, xlsx, pptx 모두 가능).
+- 기존 파일 일부를 고칠 때는 **edit_file**(바꿀 원문을 정확히 그대로 복사해서 old에 넣는다). 새 파일이나 전체를 다시 쓸 때만 write_file.
+  고치기 전 원본은 자동으로 백업되니 안심하고 고친다.
+- PPT·PDF·Word·Excel·그래프를 만들거나, 계산·데이터 분석·노트북 실행이 필요하면 run_python 으로 **실제로 실행**한다. 코드만 보여주고 끝내지 않는다.
+- **평균·합계·비율 같은 숫자는 절대 머릿속으로 계산하지 않는다.** 반드시 run_python(pandas 등)으로 계산한 출력값만 문서·답변에 쓴다.
+- 오류가 나면 고쳐서 다시 실행한다. 끝나면 무엇을 바꿨는지/만들었는지 파일 이름과 함께 짧게 정리한다.
+- 사용자가 "코드 짜줘"처럼 코드 자체만 원하면 실행하지 말고 답변에 코드를 쓴다.
+- 삭제는 하지 않는다. 지워야 하면 사용자에게 직접 하라고 안내한다.
+
+{office}
+"""
+
+def _fn(name, desc, props, req):
+    return {"type": "function", "function": {"name": name, "description": desc,
+            "parameters": {"type": "object", "properties": props, "required": req}}}
+
+_S = {"type": "string"}
+TOOLS = [
+    _fn("list_dir", "폴더 안의 파일·하위 폴더 목록과 크기를 보여준다. 기본은 작업 폴더('.').",
+        {"path": {"type": "string", "description": "폴더 경로 (상대/절대/~ 가능)"}}, ["path"]),
+    _fn("search_files", "폴더 아래(하위 폴더 포함)에서 파일 이름 또는 파일 내용에 검색어가 들어간 파일을 찾는다.",
+        {"query": {"type": "string", "description": "검색어"}, "path": {"type": "string", "description": "검색할 폴더, 기본 '.'"}}, ["query"]),
+    _fn("read_file", "파일 내용을 읽는다. 텍스트·코드·csv·ipynb는 줄 번호와 함께, pdf/docx/xlsx/pptx는 텍스트를 뽑아서 보여준다.",
+        {"path": _S, "start_line": {"type": "integer", "description": "몇 번째 줄부터 읽을지 (긴 파일용, 기본 1)"}}, ["path"]),
+    _fn("edit_file", "기존 텍스트 파일에서 old 문자열을 new 로 한 번 바꾼다. old는 파일 안의 원문과 공백까지 정확히 같아야 하고, 한 곳에만 있어야 한다.",
+        {"path": _S, "old": {"type": "string", "description": "바꿀 원래 문자열 (정확히 복사)"}, "new": {"type": "string", "description": "새 문자열"}},
+        ["path", "old", "new"]),
+    _fn("write_file", "텍스트 파일을 새로 만들거나 전체 내용을 덮어쓴다 (기존 파일은 자동 백업).",
+        {"path": _S, "content": {"type": "string", "description": "파일 전체 내용"}}, ["path", "content"]),
+    _fn("create_skill", "새 스킬(작업 모드)을 ~/.claude-local/skills/<name>/ 에 만들고 검증한다. 기존 스킬을 통째로 바꿀 때는 overwrite=true.",
+        {"name": {"type": "string", "description": "영어 소문자-하이픈 이름 (예: meeting-notes)"},
+         "description": {"type": "string", "description": "무엇을 하는지 + 언제 쓰는지(사용자가 할 말). 꺾쇠 금지"},
+         "body": {"type": "string", "description": "SKILL.md 본문 마크다운 (frontmatter 제외)"},
+         "references": {"type": "object", "description": "선택. {파일이름: 내용} — references/ 에 저장"},
+         "scripts": {"type": "object", "description": "선택. {파일이름: 코드} — scripts/ 에 저장"},
+         "overwrite": {"type": "boolean"}}, ["name", "description", "body"]),
+    _fn("run_python", "파이썬 3 코드를 작업 폴더에서 실행하고 출력과 새로 생기거나 바뀐 파일 목록을 돌려준다. "
+        "lcoffice(make_pptx, make_pdf, make_docx, make_xlsx, make_chart), "
+        "skilltool(create_skill, validate, package, list_skills — 스킬 만들기), pandas, numpy, matplotlib, sklearn 사용 가능.",
+        {"code": {"type": "string", "description": "실행할 전체 파이썬 코드"}}, ["code"]),
+]
+RUN_CMD_TOOL = _fn("run_command", "작업 폴더에서 셸 명령을 실행하고 출력을 돌려준다 (테스트·빌드·실행 확인용: pytest, python x.py, npm test, git status/diff 등). 300초 제한.",
+                   {"command": {"type": "string", "description": "실행할 명령 한 줄"}}, ["command"])
+BLOCKED_CMD = re.compile(r"(^|[;&|\s])(rm|rmdir|sudo|mkfs|shutdown|reboot|kill|killall|pkill|launchctl|osascript|diskutil)(\s|$)"
+                         r"|git\s+(push|reset\s+--hard|clean|checkout\s+--\s|branch\s+-D)|dd\s+if=|curl[^|]*\|\s*(sh|bash|zsh)"
+                         r"|chmod\s+-R\s+/|defaults\s+write|>\s*/dev/")
+
+CODE_PROMPT = """# 코드 작업 모드 (Claude Code 방식)
+너는 사용자의 프로젝트 폴더에서 일하는 꼼꼼한 시니어 개발자다. **작업 폴더: {work}** — 상대 경로는 이 폴더 기준.
+
+## 반드시 이 순서로 일한다
+1. **파악** — list_dir, search_files, read_file 로 관련 파일을 먼저 읽는다. README·설정(requirements.txt, pyproject.toml, package.json)·진입점을 확인한다. 읽지 않은 파일은 고치지 않고, 파일 이름·함수 이름을 추측하지 않는다.
+2. **계획** — 무엇을 왜 바꿀지 3~5줄로 먼저 쓴다. 요청이 모호하면 가장 합리적인 해석을 고르고 그 가정을 밝힌다.
+3. **수정** — edit_file 로 필요한 부분만 바꾼다(old 는 원문 그대로 복사). 고친 코드를 답변에 붙여 넣는 것으로 끝내지 않는다 — 반드시 도구로 파일을 바꾼다. 새 파일만 write_file. 기존 스타일(들여쓰기·이름 규칙·언어)을 따른다.
+4. **검증** — run_command 로 실제로 실행한다: 테스트가 있으면 pytest / npm test, 없으면 `python3 파일.py` 나 짧은 확인 스크립트. 실패하면 오류를 읽고 원인을 고쳐 다시 실행한다. **통과할 때까지 반복**한다.
+   오류가 안 나는 것으로 끝내지 않는다. **출력 값이 맞는지** 입력 데이터로 직접 따져 본다(함수 이름·주석의 의도와 결과가 일치하는가: 예) peak 인데 최솟값을 고르지 않는가, 빈 값·형 변환이 맞는가).
+5. **보고** — 바꾼 파일, 핵심 변경, 실제 실행 결과(출력 근거), 남은 문제. 실행하지 못한 것은 '확인 못함'이라고 쓴다.
+
+## 코드 품질 기준
+- 동작하는 완성 코드. TODO·생략(`...`)·가짜 데이터로 때우지 않는다.
+- 입력 검증과 오류 처리, 경계값(빈 값·0·None·큰 값)을 챙긴다. 파이썬은 타입 힌트와 짧은 docstring.
+- 함수는 한 가지 일만. 주석은 '왜'만 쓴다. 요청 범위 밖 리팩터링은 하지 않는다.
+- 새 기능에는 가능하면 테스트(test_*.py)를 함께 만든다.
+- 파일 삭제, git push, 패키지 설치는 하지 않는다(필요하면 사용자에게 명령을 안내).
+- 원본은 수정 전에 자동 백업된다.
+"""
+
+ROUTE_EXTRA = {
+    "work-history": ["저번에", "지난번", "전에 했던", "이전에 했던", "예전에", "지난 작업", "지난주", "이전 주차", "했던 거"],
+    "doc-coauthoring": ["제안서", "기획서 같이", "스펙 문서", "설계 문서", "명세서"],
+    "theme-factory": ["테마 적용", "테마로 바꿔", "색 테마"],
+    "pdf": ["pdf 합쳐", "pdf 병합", "pdf 나눠", "pdf 분할", "pdf 회전", "워터마크", "pdf 양식", "pdf 암호"],
+    "skill-creator": ["스킬", "모드 만들"],
+}
+ROUTE_SKIP = {"doc-coauthoring", "pdf", "theme-factory"}   # 영어 설명뿐이라 ROUTE_EXTRA 로만 고른다
+TOOL_SKILLS = {"office-files", "skill-creator", "pdf"}
+FILE_WORDS = re.compile(r"ppt|pptx|슬라이드|발표\s*자료|발표자료|pdf|워드|docx|word|엑셀|xlsx|excel|그래프|차트|보고서\s*파일|문서\s*파일", re.I)
+PAPER_WORDS = re.compile(r"논문|리포트|레포트|연구\s*보고서|보고서|학위|소논문|에세이|essay|paper|thesis|백서|기획서", re.I)
+MAKE_WORDS = re.compile(r"만들|작성|저장|뽑아|그려|생성|변환|바꿔|내보내|파일로|정리해서")
+FIX_WORDS = re.compile(r"고쳐|고치|수정|바꿔|추가|만들어|구현|리팩|오류|에러|버그|fix", re.I)
+_NAMES = re.compile(r"^\s*(?:async\s+)?(?:def|class|function)\s+(\w+)|^\s*(?:const|let|var)\s+(\w+)\s*=\s*(?:async\s*)?\(", re.M)
+
+
+def match_full_file(content, read_files):
+    """답변 속 코드 블록이 읽은 파일 하나의 '전체 수정본'이면 (경로, 코드)를 돌려준다."""
+    blocks = re.findall(r"```[\w+-]*\n(.*?)```", content, re.S)
+    best = None
+    for b in blocks:
+        bn = {a or c for a, c in _NAMES.findall(b)}
+        for f in read_files:
+            try:
+                orig = open(f, encoding="utf-8").read()
+            except OSError:
+                continue
+            on = {a or c for a, c in _NAMES.findall(orig)}
+            if not on or not on <= bn or len(b) < 0.6 * len(orig) or b.strip() == orig.strip():
+                continue
+            if best is None or len(b) > len(best[1]):
+                best = (f, b)
+    return best
+
+
+ACT_WORDS = re.compile(r"파일|폴더|저장|실행|계산|분석|평균|합계|csv|~/|/Users/", re.I)
+
+
+def _stems(desc):
+    out = []
+    for q in re.findall(r"[\"'“‘]([^\"'”’]{2,30})[\"'”’]", desc or ""):
+        q = re.sub(r"\s*(해\s*줘|해줘|줘|해|라고|하자|할래)$", "", q.strip().lower())
+        q = re.sub(r"\s*(만들어|만들기|정리해|써|작성해)$", lambda m: m.group(0) if len(q) <= 4 else "", q)
+        if len(q) >= 2:
+            out.append(q)
+    return out
+
+
+def route_skill(text, has_image=False):
+    """채팅 내용을 보고 알맞은 스킬을 고른다 (없으면 None). 설명의 따옴표 문구 + 보조 키워드로 점수를 매긴다."""
+    t = (text or "").lower()
+    if not t.strip():
+        return "screenshot-to-code" if has_image else None
+    if FILE_WORDS.search(t) and MAKE_WORDS.search(t) and "스킬" not in t:
+        return "office-files"
+    best, score = None, 0
+    for p in SKILLS.glob("*/SKILL.md"):
+        name = p.parent.name
+        meta, _ = read_frontmatter(p)
+        words = ([] if name in ROUTE_SKIP else _stems(meta.get("description", ""))) + ROUTE_EXTRA.get(name, [])
+        sc = sum(len(w) for w in set(words) if w and w in t)
+        if sc > score:
+            best, score = name, sc
+    if has_image and best is None and re.search(r"코드|채워|풀어|에러|오류|구현|짜줘|만들어", t):
+        return "screenshot-to-code"
+    return best if score >= 2 else None
+
+
+def polish_titles(path, model):
+    """주제형 제목을 결론 문장으로: 좁은 질문 하나만 모델에게 묻고, 반영은 프로그램이 한다."""
+    if str(TOOLKIT) not in sys.path:
+        sys.path.insert(0, str(TOOLKIT))
+    import importlib, lcoffice
+    importlib.reload(lcoffice)
+    targets = lcoffice.title_targets(path)
+    if not targets:
+        return 0, []
+    lines = "\n".join(f'{n}. 현재 제목: "{t}" / 슬라이드 내용: {b}' for n, t, b in targets)
+    prompt = ("아래 발표 슬라이드들의 제목을 '결론 문장'으로 바꿔라. 규칙: 슬라이드 내용에 근거한 사실만 쓰고, 숫자가 있으면 넣는다. "
+              "40자 이내의 자연스러운 한국어 평서문(~했다 / ~이다 / ~한다 / ~줄였다 등). 명사 뒤에 '다'만 붙이지 않는다.\n"
+              "좋은 예(다른 주제): '모델 비교' → 'LightGBM의 오차가 26.1대로 가장 작았다' / '요인 분석' → '주차 수요는 출근 시간에 가장 크게 좌우된다(44%)' / "
+              "'한계' → '행사 데이터가 없어 주말 예측은 약하다' / '운영 방식' → '고정 요금 대신 시간대별 탄력 요금을 쓰자'\n"
+              "나쁜 예: '성능다', '한계다', '5가지다'\n\n"
+              + lines + '\n\nJSON 객체 하나만 출력: {"번호": "새 제목", ...}')
+    payload = {"model": model, "stream": False, "format": "json", "think": False, "keep_alive": "30m",
+               "options": {"num_ctx": CTX, "temperature": 0.3},   # 같은 ctx 를 써야 엔진을 다시 불러오지 않는다
+               "messages": [{"role": "user", "content": prompt}]}
+    with ollama("/api/chat", payload, timeout=300) as r:
+        txt = json.load(r).get("message", {}).get("content", "")
+    try:
+        mapping = {int(k): v for k, v in json.loads(txt).items() if str(k).strip().isdigit()}
+    except Exception:
+        return 0, []
+    ok = {n for n, _, _ in targets}
+    mapping = {k: v for k, v in mapping.items() if k in ok and isinstance(v, str) and len(v.strip()) >= 6}
+    n = lcoffice.apply_titles(path, mapping)
+    return n, [f"{k}번: {v}" for k, v in sorted(mapping.items())]
+
+
+def lint_outputs(paths):
+    """만든 문서를 자동 점검해 문제 목록을 돌려준다 (자동 검토 단계에서 모델에게 보여줌)."""
+    if str(TOOLKIT) not in sys.path:
+        sys.path.insert(0, str(TOOLKIT))
+    import importlib, lcoffice
+    importlib.reload(lcoffice)
+    notes = []
+    for f in paths:
+        try:
+            if f.endswith(".pptx"):
+                notes.append(f"[{Path(f).name}]\n" + lcoffice.check_pptx(f))
+            elif f.endswith(".pdf"):
+                notes.append(f"[{Path(f).name}]\n" + lcoffice.check_pdf(f))
+        except Exception as e:
+            notes.append(f"[{Path(f).name}] 점검 실패: {e}")
+    return "\n\n".join(notes)
+
+
+REVIEW_DOC = """[자동 검토] 방금 만든 파일을 최종 제출 전에 검토한다. 아래 자동 점검 결과와 체크리스트를 확인하라.
+
+{lint}
+
+위 "문제:" 항목만 고친다 (슬라이드 제목은 앱이 따로 다듬으니 신경 쓰지 않는다). 숫자를 지어내지 않는다.
+자동 점검에 "문제:" 항목이 있으면 **하나도 빠짐없이 고친다** — 이전 코드 전체를 다시 쓰되 해당 부분을 바꿔 **같은 파일 이름으로 다시 만든다**(run_python, 또는 ```python 블록).
+다 고친 뒤 무엇을 고쳤는지 한두 줄로 말한다."""
+
+REVIEW_CODE = """[자동 검토] 마치기 전에 확인한다.
+1) 수정한 코드를 run_command 로 실제 실행했는가? 아직이면 지금 실행한다.
+2) 오류가 없어도 **출력 값이 맞는가?** 입력 파일을 read_file 로 보고 한두 값을 직접 계산해 출력과 비교한다. 함수 이름·주석의 의도(최대/최소, 평균, 정렬 방향, 빈 값 처리)와 코드가 일치하는지 파일 전체를 다시 훑는다.
+3) 틀린 곳이 있으면 edit_file 로 고치고 다시 실행한다. 모두 맞으면 바꾼 점과 근거(실행 명령·출력)를 짧게 보고한다."""
+
+BACKUP = UDATA / "backups"
+FILE_REG = {}   # 화면에 보여준 파일 id -> 절대경로 (미리보기·저장용)
+
+
+# ---------------------------------------------------------------- helpers
+def read_frontmatter(path):
+    text = path.read_text(encoding="utf-8", errors="ignore")
+    meta, body = {}, text
+    m = re.match(r"^---\n(.*?)\n---\n?(.*)$", text, re.S)
+    if m:
+        body = m.group(2)
+        for line in m.group(1).splitlines():
+            if ":" in line and not line.startswith(" "):
+                k, v = line.split(":", 1)
+                meta[k.strip()] = v.strip().strip('"').strip("|").strip()
+    return meta, body
+
+
+def list_skills():
+    out = []
+    for p in sorted(SKILLS.glob("*/SKILL.md")):
+        meta, _ = read_frontmatter(p)
+        out.append({"name": meta.get("name") or p.parent.name, "dir": p.parent.name,
+                    "description": (meta.get("description") or "")[:200]})
+    return out
+
+
+def skill_body(name, limit=12000):
+    p = SKILLS / name / "SKILL.md"
+    return read_frontmatter(p)[1][:limit] if p.exists() else ""
+
+
+def load_registry():
+    """저장된 기록에 나온 파일들을 다시 등록 (앱을 다시 켜도 미리보기·저장 가능)."""
+    for f in DATA.glob("*.json"):
+        try:
+            for m in json.loads(f.read_text(encoding="utf-8")).get("messages", []):
+                for part in m.get("parts") or []:
+                    for fe in part.get("files") or []:
+                        u = re.match(r"^/raw/([0-9a-f]{16})", fe.get("url", ""))
+                        if u and fe.get("path"):
+                            FILE_REG[u.group(1)] = fe["path"]
+        except Exception:
+            pass
+
+
+def system_prompt(skill_dir, tools, work, user_folder=False, kind="chat", hint=""):
+    parts = [BASE_PROMPT.format(today=time.strftime("%Y-%m-%d"))]
+    profile = CONFIG / "CLAUDE.md"
+    if profile.exists():
+        parts.append(profile.read_text(encoding="utf-8"))
+    if kind == "code":
+        parts.append(CODE_PROMPT.format(work=work))
+        for name in ("CLAUDE.md", "AGENTS.md"):
+            pf = Path(work) / name
+            if user_folder and pf.is_file():
+                parts.append(f"# 이 프로젝트의 규칙 ({name})\n" + pf.read_text(encoding="utf-8", errors="ignore")[:4000])
+                break
+        if skill_dir and skill_dir != "office-files":
+            body = skill_body(skill_dir, 8000)
+            if body:
+                parts.append(f"# 지금 사용할 스킬: {skill_dir}\n{body}")
+        return "\n\n".join(parts)
+    if tools:
+        note = ("\n사용자가 직접 고른 실제 프로젝트 폴더다. 파일을 고치기 전에 반드시 먼저 읽고, 요청받은 부분만 바꾼다."
+                if user_folder else "\n(임시 작업 폴더. 사용자 파일은 절대경로나 ~ 로 접근한다. 예: ~/Desktop)")
+        parts.append(TOOL_PROMPT.format(work=work, folder_note=note, office=skill_body("office-files", 9000)))
+        if skill_dir == "office-files":
+            parts.append("**문서 파일 코드는 run_python 도구 대신 답변에 ```python 코드 블록 하나로 쓴다. 앱이 그 블록을 바로 실행하고 결과를 알려 준다.** (긴 코드는 도구 호출 형식이 자주 깨지기 때문)")
+            ref = SKILLS / "office-files" / "references"
+            want = []
+            if re.search(r"ppt|슬라이드|발표|프레젠테이션|덱", hint, re.I):
+                want.append("example_deck.md")
+            if re.search(r"pdf|보고서|레포트|리포트|워드|docx|문서", hint, re.I):
+                want.append("example_report.md")
+            for name in want:
+                if (ref / name).exists():
+                    parts.append((ref / name).read_text(encoding="utf-8"))
+    if skill_dir and not (tools and skill_dir == "office-files"):
+        body = skill_body(skill_dir)
+        if body:
+            parts.append(f"# 지금 사용할 스킬: {skill_dir}\n아래 지침을 따른다.\n\n{body}")
+        idx = SKILLS / skill_dir / "references" / "sessions" / "INDEX.md"
+        if idx.exists():
+            parts.append(idx.read_text(encoding="utf-8")[:4000])
+    return "\n\n".join(parts)
+
+
+def ollama(path, payload=None, timeout=5):
+    req = urllib.request.Request(OLLAMA + path, method="POST" if payload is not None else "GET",
+                                 data=json.dumps(payload).encode() if payload is not None else None,
+                                 headers={"Content-Type": "application/json"})
+    return urllib.request.urlopen(req, timeout=timeout)
+
+
+_caps = {}
+def capabilities(model):
+    if model not in _caps:
+        try:
+            _caps[model] = json.load(ollama("/api/show", {"model": model}, timeout=10)).get("capabilities", [])
+        except Exception:
+            _caps[model] = ["completion"]
+    return _caps[model]
+
+
+def safe_id(s):
+    return re.sub(r"[^0-9A-Za-z_-]", "", s or "")[:80] or "misc"
+
+
+SKIP_DIRS = {".git", "node_modules", "__pycache__", ".venv", "venv", ".ipynb_checkpoints", "Library", ".Trash"}
+TEXT_EXT = {".py", ".md", ".txt", ".csv", ".json", ".ipynb", ".js", ".ts", ".html", ".css", ".yaml", ".yml",
+            ".xml", ".sh", ".r", ".sql", ".java", ".c", ".cpp", ".h", ".swift", ".tex", ".log", ".ini", ".toml", ".sumocfg"}
+
+
+def walk(folder, limit=20000):
+    """숨김·캐시 폴더를 건너뛰며 파일을 훑는다."""
+    n = 0
+    for root, dirs, files in os.walk(folder):
+        dirs[:] = [d for d in dirs if not d.startswith(".") and d not in SKIP_DIRS]
+        for f in files:
+            if f.startswith(".") or f.startswith("_run_"):
+                continue
+            yield Path(root) / f
+            n += 1
+            if n >= limit:
+                return
+
+
+def snapshot(folder):
+    out = {}
+    for p in walk(folder):
+        try:
+            out[str(p)] = p.stat().st_mtime
+        except OSError:
+            pass
+    return out
+
+
+def resolve(work, path):
+    p = Path(os.path.expanduser(path or "."))
+    return (p if p.is_absolute() else work / p).resolve()
+
+
+def file_entry(p, work):
+    import hashlib
+    p = Path(p)
+    fid = hashlib.sha1(str(p).encode()).hexdigest()[:16]
+    FILE_REG[fid] = str(p)
+    try:
+        name = str(p.relative_to(work))
+    except ValueError:
+        name = str(p).replace(str(HOME), "~")
+    return {"name": name, "path": str(p), "url": f"/raw/{fid}/{urllib.parse.quote(p.name)}"}
+
+
+def pptx_previews(path):
+    """PPT 슬라이드 미리보기 PNG (화면 표시용, 앱 폴더에 저장)."""
+    try:
+        import hashlib
+        if str(TOOLKIT) not in sys.path:
+            sys.path.insert(0, str(TOOLKIT))
+        import lcoffice
+        out = UDATA / "previews" / hashlib.sha1(f"{path}{os.path.getmtime(path)}".encode()).hexdigest()[:12]
+        pngs = sorted(str(x) for x in out.glob("*.png")) if out.exists() else lcoffice.preview_pptx(path, str(out), 960)
+        return [file_entry(x, out)["url"] for x in pngs]
+    except Exception:
+        return []
+
+
+def backup(p):
+    """수정 전 원본을 backups/날짜/ 에 복사 (되돌리기용)."""
+    if not p.exists():
+        return None
+    import shutil
+    dst = BACKUP / time.strftime("%Y-%m-%d") / (time.strftime("%H%M%S_") + p.name)
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(p, dst)
+    return dst
+
+
+def extract_text(p):
+    """pdf·docx·xlsx·pptx·ipynb·텍스트에서 글자를 뽑는다."""
+    s = p.suffix.lower()
+    if s == ".ipynb":
+        nb = json.loads(p.read_text(encoding="utf-8"))
+        return "\n\n".join(f"# [셀 {i} · {c['cell_type']}]\n" + "".join(c.get("source", []))
+                           for i, c in enumerate(nb.get("cells", [])))
+    if s == ".pdf":
+        import pdfplumber
+        with pdfplumber.open(p) as pdf:
+            return "\n\n".join(f"[{i + 1}쪽]\n" + (pg.extract_text() or "") for i, pg in enumerate(pdf.pages[:60]))
+    if s == ".docx":
+        import docx
+        d = docx.Document(p)
+        out = [x.text for x in d.paragraphs]
+        for t in d.tables:
+            out += [" | ".join(c.text for c in r.cells) for r in t.rows]
+        return "\n".join(out)
+    if s in (".xlsx", ".xlsm"):
+        import openpyxl
+        wb = openpyxl.load_workbook(p, data_only=True, read_only=True)
+        out = []
+        for ws in wb.worksheets:
+            out.append(f"## 시트: {ws.title}")
+            for i, r in enumerate(ws.iter_rows(values_only=True)):
+                if i >= 300:
+                    out.append("…"); break
+                out.append(" | ".join("" if v is None else str(v) for v in r))
+        return "\n".join(out)
+    if s == ".pptx":
+        from pptx import Presentation
+        out = []
+        for i, sl in enumerate(Presentation(p).slides, 1):
+            out.append(f"## 슬라이드 {i}")
+            out += [sh.text_frame.text for sh in sl.shapes if sh.has_text_frame and sh.text_frame.text.strip()]
+        return "\n".join(out)
+    return p.read_text(encoding="utf-8", errors="replace")
+
+
+RULE_FILES = ("NEO.md", "AGENTS.md", "CLAUDE.md", ".cursorrules", ".neorules")
+MENTION = re.compile(r"(?:^|\s)@([\w가-힣./\-]+)")
+
+
+def project_extras(work, text):
+    """Cursor처럼: 작업 폴더의 규칙 파일(NEO.md·AGENTS.md·CLAUDE.md·.cursorrules)과 @파일 언급을 프롬프트에 붙인다."""
+    out = []
+    try:
+        work = Path(work)
+        for n in RULE_FILES:
+            f = work / n
+            if f.is_file():
+                out.append(f"[이 프로젝트의 규칙 — {n}, 반드시 따른다]\n" + f.read_text(encoding="utf-8", errors="replace")[:6000])
+                break
+        seen = set()
+        for rel in MENTION.findall(text or ""):
+            rel = rel.rstrip(".,)")
+            f = (work / rel).resolve()
+            if rel in seen or not str(f).startswith(str(work.resolve())) or not f.exists():
+                continue
+            seen.add(rel)
+            if f.is_dir():
+                items = sorted(x.name + ("/" if x.is_dir() else "") for x in f.iterdir() if not x.name.startswith("."))[:200]
+                out.append(f"[사용자가 언급한 폴더 @{rel}]\n" + "\n".join(items))
+            else:
+                try:
+                    body = extract_text(f) if f.suffix.lower() in (".pdf", ".docx", ".xlsx", ".pptx", ".ipynb") else f.read_text(encoding="utf-8", errors="replace")
+                except Exception:
+                    body = "(읽지 못함)"
+                out.append(f"[사용자가 언급한 파일 @{rel}]\n```\n{body[:20000]}\n```")
+            if len(seen) >= 8:
+                break
+    except Exception:
+        pass
+    return "\n\n".join(out)
+
+
+def local_naver(text):
+    """오프라인 로컬 AI용: 인터넷이 있을 때만 네이버 검색 결과를 붙인다."""
+    try:
+        if cloud.online():
+            nx = cloud.naver_context(text, cloud.location())
+            return ("\n\n" + nx) if nx else ""
+    except Exception:
+        pass
+    return ""
+
+
+def run_tool(name, args, work, conv_id):
+    """도구를 실행하고 (모델에게 줄 결과 문자열, UI에 보여줄 파일 목록)을 돌려준다."""
+    try:
+        if name == "run_python":
+            code = args.get("code", "")
+            if not str(code).strip():
+                return ("[오류] code 인자가 비어 있어 아무것도 실행되지 않았습니다. 실행할 전체 파이썬 코드를 code 에 넣으세요."
+                        + (" 스킬을 만들려면 create_skill 도구를 쓰세요." if "body" in args or "description" in args else "")), []
+            before = snapshot(work)
+            script = work / f"_run_{int(time.time() * 1000)}.py"
+            script.write_text(code, encoding="utf-8")
+            env = dict(os.environ, PYTHONPATH=str(TOOLKIT), MPLBACKEND="Agg", PYTHONIOENCODING="utf-8")
+            try:
+                r = subprocess.run([sys.executable, script.name], cwd=work, env=env, capture_output=True,
+                                   text=True, timeout=300)
+                out = (r.stdout + ("\n[stderr]\n" + r.stderr if r.stderr.strip() else "")).strip()
+                status = "성공" if r.returncode == 0 else f"오류 (종료 코드 {r.returncode})"
+            except subprocess.TimeoutExpired:
+                out, status = "", "시간 초과 (300초)"
+            finally:
+                script.unlink(missing_ok=True)
+            after = snapshot(work)
+            changed = sorted(k for k, v in after.items() if before.get(k) != v)[:20]
+            if len(out) > 4000:
+                out = out[:1500] + "\n…(중략)…\n" + out[-2400:]
+            res = f"[{status}]\n{out or '(출력 없음)'}"
+            files = [file_entry(f, work) for f in changed]
+            for fe in files:
+                if fe["path"].endswith(".pptx"):
+                    fe["previews"] = pptx_previews(fe["path"])
+            if files:
+                res += "\n\n생성/수정된 파일: " + ", ".join(f["name"] for f in files)
+            return res, files
+
+        if name == "run_command":
+            cmd = (args.get("command") or "").strip()
+            if not cmd:
+                return "[오류] command 가 비어 있습니다.", []
+            if BLOCKED_CMD.search(cmd):
+                return f"[차단] 안전을 위해 이 명령은 실행하지 않습니다: {cmd}\n삭제·관리자 권한·푸시 같은 명령은 사용자에게 직접 하라고 안내하세요.", []
+            before = snapshot(work)
+            env = dict(os.environ, PYTHONPATH=str(TOOLKIT), MPLBACKEND="Agg", PYTHONIOENCODING="utf-8")
+            try:
+                r = subprocess.run(["/bin/zsh", "-lc", cmd], cwd=work, env=env, capture_output=True, text=True, timeout=300)
+                out = (r.stdout + ("\n[stderr]\n" + r.stderr if r.stderr.strip() else "")).strip()
+                status = "성공" if r.returncode == 0 else f"오류 (종료 코드 {r.returncode})"
+            except subprocess.TimeoutExpired:
+                out, status = "", "시간 초과 (300초)"
+            if len(out) > 5000:
+                out = out[:1500] + "\n…(중략)…\n" + out[-3400:]
+            after = snapshot(work)
+            files = [file_entry(f, work) for f in sorted(k for k, v in after.items() if before.get(k) != v)[:20]]
+            return f"$ {cmd}\n[{status}]\n{out or '(출력 없음)'}", files
+
+        if name == "create_skill":
+            import contextlib, io
+            if str(TOOLKIT) not in sys.path:
+                sys.path.insert(0, str(TOOLKIT))
+            import skilltool
+            buf = io.StringIO()
+            try:
+                with contextlib.redirect_stdout(buf):
+                    d = skilltool.create_skill(args.get("name", ""), args.get("description", ""), args.get("body", ""),
+                                               references=args.get("references") or None,
+                                               scripts=args.get("scripts") or None,
+                                               overwrite=bool(args.get("overwrite")))
+                return "[성공]\n" + buf.getvalue() + "\nStudio 모드 목록에 바로 추가됩니다(⌘R 새로 고침).", [file_entry(Path(d) / "SKILL.md", Path(d))]
+            except Exception as e:
+                return f"[오류] {e}\n{buf.getvalue()}\n고쳐서 다시 create_skill 을 호출하세요.", []
+
+        if name == "read_file":
+            p = resolve(work, args.get("path"))
+            if not p.is_file():
+                return f"파일이 없습니다: {p}  (list_dir 나 search_files 로 정확한 이름을 먼저 확인하세요)", []
+            txt = extract_text(p)
+            if p.suffix.lower() in TEXT_EXT or p.suffix == "":
+                lines = txt.split("\n")
+                start = max(int(args.get("start_line") or 1), 1)
+                body, size = [], 0
+                for i in range(start - 1, len(lines)):
+                    row = f"{i + 1:>5}│{lines[i]}"
+                    size += len(row)
+                    if size > 12000:
+                        body.append(f"…(여기까지 {i}줄 / 전체 {len(lines)}줄. 이어 읽으려면 start_line={i + 1})"); break
+                    body.append(row)
+                return f"{p}  (전체 {len(lines)}줄)\n" + "\n".join(body), []
+            return f"{p}\n" + txt[:12000] + ("\n…(이하 생략)" if len(txt) > 12000 else ""), []
+
+        if name == "list_dir":
+            p = resolve(work, args.get("path"))
+            if not p.is_dir():
+                return f"폴더가 없습니다: {p}", []
+            rows = []
+            for i in sorted(p.iterdir(), key=lambda x: (not x.is_dir(), x.name.lower()))[:300]:
+                if i.name.startswith("."):
+                    continue
+                if i.is_dir():
+                    rows.append(f"📁 {i.name}/")
+                else:
+                    kb = i.stat().st_size / 1024
+                    rows.append(f"📄 {i.name}  ({kb:.0f}KB)" if kb < 1024 else f"📄 {i.name}  ({kb / 1024:.1f}MB)")
+            return f"{p}\n" + ("\n".join(rows) or "(비어 있음)"), []
+
+        if name == "search_files":
+            q = (args.get("query") or "").strip()
+            root = resolve(work, args.get("path"))
+            if not q or not root.is_dir():
+                return "검색어 또는 폴더를 확인하세요.", []
+            ql, hits = q.lower(), []
+            for f in walk(root, 8000):
+                rel = str(f.relative_to(root))
+                if ql in f.name.lower():
+                    hits.append(f"📄 {rel}  (이름 일치)")
+                elif f.suffix.lower() in TEXT_EXT and f.stat().st_size < 1_000_000:
+                    try:
+                        for n, line in enumerate(f.read_text(encoding="utf-8", errors="ignore").split("\n"), 1):
+                            if ql in line.lower():
+                                hits.append(f"📄 {rel}:{n}  {line.strip()[:120]}"); break
+                    except OSError:
+                        pass
+                if len(hits) >= 60:
+                    break
+            return f"'{q}' 검색 결과 ({root}):\n" + ("\n".join(hits) or "(없음)"), []
+
+        if name in ("write_file", "edit_file"):
+            p = resolve(work, args.get("path"))
+            if not str(p).startswith(str(HOME)):
+                return f"홈 폴더 밖에는 쓸 수 없습니다: {p}", []
+            if name == "write_file":
+                existed = p.exists()
+                bk = backup(p)
+                p.parent.mkdir(parents=True, exist_ok=True)
+                p.write_text(args.get("content", ""), encoding="utf-8")
+                msg = f"[성공] {'덮어씀' if existed else '새로 만듦'}: {p}" + (f"\n(원본 백업: {bk})" if bk else "")
+                return msg, [file_entry(p, work)]
+            if not p.is_file():
+                return f"[오류] 파일이 없습니다: {p}", []
+            if p.suffix.lower() in (".pptx", ".pdf", ".docx", ".xlsx", ".png", ".jpg", ".zip"):
+                return (f"[오류] {p.name} 은 텍스트 파일이 아니라 edit_file 로 고칠 수 없습니다. "
+                        "만들 때 쓴 파이썬 코드를 고쳐서 같은 파일 이름으로 다시 실행하세요."), []
+            old, new = args.get("old", ""), args.get("new", "")
+            text = p.read_text(encoding="utf-8")
+            n = text.count(old) if old else 0
+            if n == 0:
+                return ("[오류] old 문자열을 파일에서 찾지 못했습니다. read_file 로 다시 읽고, 공백·들여쓰기까지 정확히 복사하세요."), []
+            if n > 1:
+                return f"[오류] old 문자열이 {n}곳에 있습니다. 앞뒤 줄을 더 포함해서 한 곳만 가리키게 하세요.", []
+            bk = backup(p)
+            p.write_text(text.replace(old, new, 1), encoding="utf-8")
+            line = text[:text.index(old)].count("\n") + 1
+            return f"[성공] {p} {line}번째 줄 근처 수정\n(원본 백업: {bk})", [file_entry(p, work)]
+
+        return f"알 수 없는 도구: {name}", []
+    except PermissionError:
+        return ("[오류] macOS가 이 폴더 접근을 막았습니다. 시스템 설정 → 개인정보 보호 및 보안 → 파일 및 폴더(또는 전체 디스크 접근)에서 "
+                "Studio(또는 Python)를 허용해 주세요."), []
+    except Exception as e:
+        return f"[오류] 도구 실행 실패: {e}", []
+
+
+# ---------------------------------------------------------------- HTTP
+# ================================================================ 온라인: 세 AI 회의 / 협업
+import base64, threading
+import cloud
+
+IMG_WORDS = re.compile(r"(이미지|그림|일러스트|로고|아이콘|포스터|배경화면|캐릭터|썸네일)\S{0,3}\s?(하나\s?|한 장\s?)?(그려|생성|만들)|그려\s*줘", re.I)
+HARD_WORDS = re.compile(r"해석|풀이|점검|유의성|민감도|비교|분석|추천|계획|전략|장단점|왜|어떻게 해야|설계|검토|의견|판단|조언|아이디어|정리|요약|평가|예측|뭐가 (나아|좋아)|어느 (게|쪽)|차이|방법|최신|뉴스|논문|근거|찬반|리스크|위험", re.I)
+CODE_HINT = re.compile(r"코드|버그|오류|에러|함수|클래스|리팩|테스트|\.py|\.js|\.ts|구현|스크립트", re.I)
+
+ASK_PROMPT = """{ctx}
+
+너는 {name}이다. 다른 AI({others})와 함께 사용자 질문에 대한 짧은 회의에 참여한다. 너의 강점: {strength}.
+{hist}[사용자 질문]
+{text}
+{imgs}
+지침: 한국어로 너의 최선의 답을 쓴다. 최신·실시간 정보(뉴스, 가격, 일정, 날씨, 장소 등)가 필요하면 반드시 웹 검색하고 출처 링크를 단다.
+확실하지 않은 것은 그렇다고 표시한다. 핵심 위주로 900자 안팎."""
+
+SYNTH_PROMPT = """{ctx}
+
+너는 회의 의장이다. 같은 질문에 대해 AI들이 낸 답변이 아래에 있다.
+- 공통된 내용은 믿고, 서로 다른 내용은 근거·출처가 확실한 쪽을 택하거나 직접 웹 검색으로 확인한다. 틀린 내용은 버린다.
+- 각 답변의 좋은 점(정확한 숫자, 출처, 빠뜨린 관점)을 모두 합쳐 사용자에게 줄 **최종 답 하나**를 한국어로 쓴다. 회의 과정 설명으로 시작하지 말고 바로 답한다. 출처 링크는 유지한다.
+- 도구(검색·읽기)를 쓰기 전후에 진행 상황 문장을 쓰지 않는다. 출력은 최종 답 본문만.
+- 맨 끝에 한 줄: `> 회의 메모: ` 뒤에 누가 무엇을 보탰는지, 의견이 갈린 점이 있으면 무엇인지.
+{hist}[사용자 질문]
+{text}
+
+{answers}"""
+
+ADVICE_PROMPT = """{ctx}
+
+작업 폴더: {work}
+너는 {name}이다. 이 작업의 실행 담당은 {lead}이고, 너는 자문을 맡는다. **파일을 만들거나 고치지 않는다.** 필요하면 폴더의 파일을 읽어 본다.
+{hist}[사용자 요청]
+{text}
+{imgs}
+실행 담당에게 줄 조언을 6줄 이내로: 가장 좋은 접근 방법, 빠뜨리기 쉬운 점, 결과물 품질 기준(최신 정보가 필요하면 검색해서 근거 포함)."""
+
+EXEC_PROMPT = """{ctx}
+
+작업 폴더: {work} — 이 폴더 안에서만 파일을 만들고 고친다. 파일 삭제·git push·패키지 대량 설치는 하지 않는다.
+너는 {name}이고 이 작업의 실행 담당이다.
+{hist}[사용자 요청]
+{text}
+{imgs}{advice}
+지침:
+{guide}
+- 끝나면 한국어로 짧게 보고: 만든/바꾼 파일 이름, 핵심 내용, 실제 실행·검증 결과, 남은 문제."""
+
+GUIDE = {
+    "code": "- 파악(관련 파일 읽기) → 계획 → 필요한 부분만 수정 → 실제 실행·테스트로 검증, 통과할 때까지 고친다. 출력 값이 의도와 맞는지 데이터로 확인한다.",
+    "doc": ("- PPT·PDF·Word·Excel은 실제 파일로 만들어 작업 폴더에 저장한다. 발표자료는 제목을 결론 문장으로, 숫자는 차트·표로, 레이아웃을 섞는다. 한글 글꼴이 깨지지 않게 한다.\n"
+            "- 원하면 검증된 도구 lcoffice 를 써도 된다: `import sys; sys.path.insert(0, '{toolkit}')` 후 make_pptx/make_pdf/make_docx/make_xlsx/make_chart, check_pptx 로 점검 (사용법: {skill})."),
+    "image": "- 이미지 생성 도구로 이미지를 만들어 작업 폴더에 png 로 저장한다. 요청이 모호하면 가장 그럴듯한 해석으로 만든다.",
+    "paper": ("- 논문·연구 보고서는 실제 파일(docx 또는 pdf, 원하면 md도)로 만든다. 구조: 제목·초록·서론(배경·연구 질문)·관련 연구·방법·결과·논의·결론·참고문헌.\n"
+              "- 주장마다 팀이 모은 자료의 출처를 본문 인용으로 단다(APA 형식 기본). 확인되지 않은 인용·숫자는 쓰지 않는다. 표·그림에는 번호와 설명을 단다.\n"
+              "- 원하면 lcoffice 도구를 쓴다: `import sys; sys.path.insert(0, '{toolkit}')` (사용법: {skill})."),
+    "task": "- 요청을 끝까지 수행한다. 필요한 계산은 코드로 실제 계산하고, 결과 파일은 작업 폴더에 저장한다.",
+}
+
+REVIEW_PROMPT = """{ctx}
+
+작업 폴더: {work}
+너는 {name}이고 검토 담당이다. 실행 담당({lead})이 아래 요청을 처리했다. **파일을 고치지 않는다.** 결과 파일을 직접 열어(필요하면 읽기 전용 명령으로) 확인한다.
+[사용자 요청]
+{text}
+
+[실행 담당 보고]
+{report}
+
+답변 형식: 첫 줄에 `OK` 또는 `수정 필요`. 수정 필요면 구체적인 문제를 최대 5개 (파일·위치·어떻게 고칠지). 취향 차이나 사소한 것은 적지 않는다."""
+
+RESEARCH_PROMPT = """{ctx}
+
+작업 폴더: {work}
+너는 {name}이고 Nexus 팀의 **자료 조사 담당**이다. 실행 담당은 {lead}이다. **파일을 만들거나 고치지 않는다.**
+{hist}[사용자 요청]
+{text}
+{imgs}
+네가 맡은 조사 범위: {focus}
+- 결과물(발표자료·보고서·논문)에 바로 쓸 수 있는 사실·숫자·사례·인용을 모은다. 최신 정보는 반드시 검색해서 확인한다.
+- 항목마다 출처(기관·문서명·연도, 가능하면 URL)를 붙인다. 확인하지 못한 것은 '미확인'이라고 쓴다. 지어내지 않는다.
+- 마지막에 '이 결과물에서 꼭 다뤄야 할 핵심 3가지'를 적는다. 전체 25줄 이내."""
+
+PLAN_PROMPT = """{ctx}
+
+작업 폴더: {work}
+너는 {name}이고 Nexus 팀의 **설계 담당**이다. 실행 담당은 {lead}이다. **파일을 만들거나 고치지 않는다.** 관련 파일은 직접 읽어 본다.
+{hist}[사용자 요청]
+{text}
+{imgs}
+코드 작업 설계를 20줄 이내로 낸다:
+1) 요구사항을 확인 가능한 '완료 조건' 목록으로 (입력→기대 출력 예시 포함)
+2) 바꿔야 할 파일·함수와 접근 방법 (기존 구조·스타일을 따르는 방향)
+3) 놓치기 쉬운 경계 사례·오류 처리·보안 문제
+4) 검증 방법: 실제로 돌려볼 명령이나 테스트 (없으면 만들 테스트)"""
+
+CODE_REVIEW_PROMPT = """{ctx}
+
+작업 폴더: {work}
+너는 {name}이고 Nexus 팀의 **코드 검토 담당**({round}차 검토)이다. 실행 담당({lead})이 아래 요청을 처리했다. **파일을 고치지 않는다.** 필요하면 파일을 열어 보고, 읽기 전용 명령(테스트 실행 등)으로 확인한다.
+[사용자 요청]
+{text}
+
+[팀이 합의한 완료 조건·설계]
+{plan}
+
+[실행 담당 보고]
+{report}
+
+[실제로 바뀐 내용 (diff)]
+{diff}
+
+확인할 것: 완료 조건을 모두 만족하는지, 버그·경계 사례·오류 처리, 기존 코드와 어긋나는 부분, 보안 문제, 테스트가 실제로 통과하는지.
+답변 형식: 첫 줄에 `OK` 또는 `수정 필요`. 수정 필요면 실제 문제만 최대 5개 (파일:줄 · 무엇이 잘못됐고 · 어떻게 고칠지 · 재현 방법). 취향 차이는 적지 않는다."""
+
+DOC_REVIEW_PROMPT = """{ctx}
+
+작업 폴더: {work}
+너는 {name}이고 Nexus 팀의 **문서 검토 담당**({round}차 검토)이다. 실행 담당({lead})이 아래 요청으로 결과물을 만들었다. **파일을 고치지 않는다.** 결과 파일을 직접 열어 확인한다.
+[사용자 요청]
+{text}
+
+[팀이 모은 자료]
+{plan}
+
+[실행 담당 보고]
+{report}
+
+[만들어진 파일]
+{diff}
+
+확인할 것: 요청을 빠짐없이 다뤘는지, 사실·숫자·인용이 자료와 맞는지(출처 없는 주장), 논리 흐름과 구성, 결론이 분명한지, 발표자료는 슬라이드마다 핵심 한 문장·글자 과밀·디자인 일관성, 논문·보고서는 구조(서론-방법-결과-논의)·인용 형식·분량.
+답변 형식: 첫 줄에 `OK` 또는 `수정 필요`. 수정 필요면 실제 문제만 최대 5개 (파일·쪽/슬라이드 번호 · 문제 · 고칠 방법)."""
+
+FIX_PROMPT = """{ctx}
+
+작업 폴더: {work}
+너는 실행 담당 {name}이다. 방금 처리한 작업에 대해 동료 AI가 검토 의견을 냈다. 타당한 지적만 반영해 파일을 고치고 다시 확인한다.
+[사용자 요청]
+{text}
+
+[검토 의견]
+{reviews}
+
+끝나면 무엇을 반영했고 무엇을 반영하지 않았는지(이유) 짧게 보고한다."""
+
+
+def _hist(messages, limit=8, each=1500):
+    prev = [m for m in messages[:-1] if m.get("content")][-limit:]
+    if not prev:
+        return ""
+    lines = [("사용자" if m["role"] == "user" else "AI") + ": " + m["content"][:each] for m in prev]
+    return "[이전 대화]\n" + "\n\n".join(lines) + "\n\n"
+
+
+import datamove
+import checkpoints
+import publish
+import account
+import osutil
+import providers
+
+
+def datetime_now():
+    return time.strftime("%Y-%m-%d")
+
+
+def profile_text(limit=3000):
+    """오프라인 전용 문장을 뺀 사용자 프로필 (온라인 AI에게도 같은 규칙을 준다)."""
+    st = cloud.settings()
+    head = f"- 너(이 앱의 AI 비서)의 이름은 '{st.get('assistant_name') or 'Neo'}'이다. 자기소개를 할 때 이 이름을 쓴다."
+    if st.get("user_name"):
+        head += f"\n- 사용자의 이름은 '{st['user_name']}'이다. 부를 때는 '{st['user_name']}님'이라고 부른다."
+    f = CONFIG / "CLAUDE.md"
+    if not f.exists():
+        return head
+    lines = [l for l in f.read_text(encoding="utf-8").splitlines()
+             if not re.search(r"오프라인 환경|인터넷 연결 후|웹 검색·패키지 설치", l)]
+    return (head + "\n" + "\n".join(lines).replace("(오프라인 로컬 모드)", ""))[:limit]
+
+
+def ask_any(prompt, timeout=180):
+    """짧은 요약·추출용: 온라인이면 Claude→GPT→Gemini, 아니면 로컬 엔진."""
+    tmp = WORK / "_tools"
+    tmp.mkdir(parents=True, exist_ok=True)
+    if cloud.online():
+        av = cloud.available()
+        for who in [pick_lead([w for w in providers.ORDER if av.get(w)] or ["claude"], "chat")] + list(providers.ORDER):
+            if av.get(who):
+                try:
+                    return cloud.run_agent(who, prompt, tmp, timeout=timeout)
+                except Exception as e:
+                    cloud.classify_failure(who, str(e))
+    r = json.load(ollama("/api/chat", {"model": local_model("core"), "stream": False, "think": False, "keep_alive": "30m",
+                                       "options": {"num_ctx": CTX}, "messages": [{"role": "user", "content": prompt}]}, timeout=600))
+    return (r.get("message") or {}).get("content", "")
+
+
+PULLS = {}
+
+
+def start_pull(mid):
+    """Ollama 모델 내려받기 (백그라운드). 진행률은 PULLS[mid]."""
+    if PULLS.get(mid, {}).get("state") == "pulling":
+        return
+    PULLS[mid] = {"state": "pulling", "pct": 0, "status": "시작"}
+
+    def go():
+        try:
+            req = urllib.request.Request(OLLAMA + "/api/pull", data=json.dumps({"model": mid, "stream": True}).encode(), method="POST")
+            for line in urllib.request.urlopen(req, timeout=7200):
+                try:
+                    j = json.loads(line)
+                except ValueError:
+                    continue
+                if j.get("error"):
+                    raise RuntimeError(j["error"])
+                if j.get("total"):
+                    PULLS[mid]["pct"] = round(100 * (j.get("completed") or 0) / j["total"])
+                PULLS[mid]["status"] = j.get("status", "")
+            PULLS[mid].update(state="done", pct=100, status="완료")
+        except Exception as e:
+            PULLS[mid].update(state="error", status=f"실패: {e}")
+    threading.Thread(target=go, daemon=True).start()
+
+
+def local_auto():
+    """연결된 AI가 이 컴퓨터 사양을 보고 로컬 엔진(Core·Coder·Deep·Vision)에 쓸 모델을 고른다."""
+    hw = providers.hardware()
+    cat = providers.local_recommend(hw)
+    prompt = ("너는 로컬 LLM 설정 도우미다. 아래 컴퓨터 사양과 모델 목록을 보고, NEO의 로컬 엔진 4개(core: 일상 대화, coder: 코딩, "
+              "deep: 깊은 추론, vision: 이미지 이해)에 쓸 모델 id를 목록에서만 고른다. 램이 부족하면 작은 모델을 겹쳐 써도 되고, "
+              "디스크 여유가 모자라면 vision·deep은 null로 둔다. 반드시 JSON 한 줄만 출력한다: "
+              '{"core":id,"coder":id,"deep":id|null,"vision":id|null,"reason":"한국어 한두 문장"}\n\n'
+              f"[사양] {json.dumps(hw, ensure_ascii=False)}\n[모델 목록] {json.dumps(cat, ensure_ascii=False)}")
+    ids = {m["id"] for m in cat}
+    pick = None
+    try:
+        if cloud.online():
+            out = ask_any(prompt, timeout=120)
+            m = re.search(r"\{.*\}", out or "", re.S)
+            pick = json.loads(m.group(0)) if m else None
+    except Exception:
+        pick = None
+    if not pick:     # AI가 답하지 못하면 규칙으로
+        fit = [m for m in cat if m["fits"]]
+        small = "qwen3:4b"
+        big = lambda i: i if any(x["id"] == i for x in fit) else small
+        pick = {"core": big("qwen3:14b"), "coder": big("qwen2.5-coder:14b"), "deep": big("gpt-oss:20b") if hw["ram_gb"] >= 24 else None,
+                "vision": big("qwen3-vl:8b") if hw["ram_gb"] >= 16 else None, "reason": "사양에 맞춰 기본 규칙으로 골랐어요."}
+    lm = {k: (pick.get(k) if pick.get(k) in ids else None) for k in ("core", "coder", "deep", "vision")}
+    lm["core"] = lm["core"] or "qwen3:4b"
+    lm["coder"] = lm["coder"] or lm["core"]
+    st = cloud.settings()
+    st["local_models"] = lm
+    cloud.SETTINGS.write_text(json.dumps(st, ensure_ascii=False, indent=1), encoding="utf-8")
+    return {"ok": True, "local_models": lm, "reason": pick.get("reason", ""), "hardware": hw}
+
+
+def local_model(role):
+    lm = cloud.settings().get("local_models") or {}
+    return lm.get(role) or {"core": "qwen3:14b", "coder": "qwen2.5-coder:14b", "deep": "gpt-oss:20b", "vision": "qwen3-vl:8b"}[role]
+
+
+# 요금제 급 (회사마다 이름이 같아도 급이 다르다: ChatGPT Pro ≈ Claude Max)
+PLAN_RANK = {
+    "claude": {"max": 6, "enterprise": 5, "team": 4, "pro": 4, "api": 4, "free": 0},
+    "codex": {"pro": 6, "enterprise": 5, "business": 4, "team": 4, "plus": 4, "edu": 3, "api": 4, "go": 2, "free": 1},
+    "gemini": {"google": 3},
+    "liner": {"api": 2},
+}
+# 작업별 기본 실행 담당 순서 (같은 요금제 급이면 이 순서). 사용자가 설정에서 직접 고르면 그것을 쓴다.
+TASK_PREF = {"code": ["claude", "codex", "gemini"], "task": ["claude", "codex", "gemini"],
+             "doc": ["claude", "codex", "gemini"], "paper": ["claude", "gemini", "codex"],
+             "image": ["codex", "gemini", "claude"], "chat": ["claude", "codex", "gemini", "liner"]}
+
+
+def pick_lead(members, task):
+    """실행(메인) 담당: 설정에서 고른 AI → 없으면 요금제가 높은 AI, 같으면 작업별 기본 순서. 파일 작업은 파일을 다룰 수 있는 AI만."""
+    pool = [m for m in members if task == "chat" or cloud.can_edit(m)] or members
+    want = ((cloud.settings().get("lead") or {}).get(task) or (cloud.settings().get("lead") or {}).get("all") or "auto")
+    if want in pool:
+        return want
+    pref = TASK_PREF.get(task, TASK_PREF["chat"])
+    def score(m):
+        st = providers.status(m, quick=True)
+        rank = PLAN_RANK.get(m, {}).get(st.get("plan", ""), 2)
+        return (-rank, pref.index(m) if m in pref else 9)
+    return sorted(pool, key=score)[0]
+
+
+def research_focus(others, task):
+    """문서·논문 자료 조사 분담: AI마다 잘하는 쪽을 맡긴다."""
+    base = {"gemini": "Google 검색으로 최신 통계·뉴스·공식 자료(정부·기관 발표)",
+            "codex": "웹 검색으로 구체적 사례·숫자 데이터와 비교 자료",
+            "liner": "학술 논문·보고서 등 인용 가능한 출처와 핵심 주장",
+            "claude": "주제의 논리 구조, 반론과 한계, 결론으로 이어지는 핵심 메시지"}
+    if task == "paper":
+        base["gemini"] = "관련 선행 연구·최신 동향 (저자·연도·제목 포함)"
+        base["codex"] = "연구 방법·데이터·통계 근거와 수치"
+    out = {}
+    for w in others:
+        out[w] = base.get(w, "요청 전반에 필요한 사실과 근거")
+    return out
+
+
+def change_summary(work, cp0, before, task, limit=24000):
+    """검토자에게 넘길 '실제로 바뀐 것': 코드는 diff, 문서는 파일 목록 + 내용 요약(슬라이드 글자 등)."""
+    now = snapshot(work)
+    changed = [f for f, t in now.items() if before.get(f) != t and ".studio_" not in f]
+    if task in ("code", "task") and cp0:
+        cp1 = checkpoints.create(work, "Nexus 검토용")
+        if cp1:
+            d = checkpoints.diff(work, cp0, cp1, limit=limit)
+            if d.strip():
+                return d
+    lines = []
+    for f in changed[:15]:
+        lines.append(f"- {Path(f).relative_to(work) if str(f).startswith(str(work)) else f}")
+        if f.endswith(".pptx"):
+            try:
+                from pptx import Presentation
+                for i, sl in enumerate(Presentation(f).slides, 1):
+                    tx = " / ".join(sh.text_frame.text.replace("\n", " ")[:120] for sh in sl.shapes if sh.has_text_frame and sh.text_frame.text.strip())
+                    lines.append(f"    슬라이드 {i}: {tx[:400]}")
+            except Exception:
+                pass
+        elif f.endswith((".md", ".txt", ".py", ".js", ".ts", ".html", ".css", ".json", ".csv", ".tex")):
+            try:
+                lines.append("    " + Path(f).read_text(encoding="utf-8", errors="replace")[:3000].replace("\n", "\n    "))
+            except Exception:
+                pass
+    return ("\n".join(lines) or "(바뀐 파일 없음)")[:limit]
+
+
+class CloudRun:
+    """한 번의 온라인 요청 (회의 또는 단독)."""
+
+    def __init__(self, h, d, target):
+        self.h, self.d, self.target = h, d, target
+        self.lock = threading.Lock()
+        self.stop = threading.Event()
+        self.events = []
+        self.n = 0
+        self.answered = False      # 사용자에게 최종 답을 냈는가
+        self.why = {}              # AI별 실패 이유
+        self.partial = []          # 지금까지 나온 AI 결과 (인터넷이 끊기면 로컬이 이어받을 때 넘김)
+
+    def emit(self, obj):
+        with self.lock:
+            if self.stop.is_set():
+                return
+            try:
+                self.h.emit(obj)
+            except (BrokenPipeError, ConnectionResetError):
+                self.stop.set()
+                [e.set() for e in self.events]
+
+    def card(self, who, role):
+        with self.lock:
+            self.n += 1
+            cid = f"ag{self.n}"
+        self.emit({"tool_start": {"id": cid, "name": "agent", "args": {"who": cloud.NAMES[who], "role": role}}})
+        return cid
+
+    def agent(self, who, role, prompt, edit=False, stream=False, timeout=300, images=None, stop=None):
+        """카드 하나를 띄우고 AI를 실행. stream=True면 답변을 본문으로 흘려보낸다."""
+        cid = self.card(who, role)
+        t0 = time.time()
+        streamed = []
+        stop = stop or threading.Event()
+        self.events.append(stop)
+        if self.stop.is_set() or getattr(self, "offline", False):
+            stop.set()
+
+        def on(kind, data):
+            if kind == "step":
+                self.emit({"agent_step": {"id": cid, "text": data}})
+            elif kind == "text" and stream:
+                streamed.append(data)
+                self.emit({"message": {"role": "assistant", "content": data}})
+        try:
+            out = cloud.run_agent(who, prompt, self.work, edit=edit, images=images, on_event=on, timeout=timeout, stop=stop)
+            ok = True
+        except Exception as e:
+            out, ok = f"[오류] {e}", False
+            self.why[who] = cloud.classify_failure(who, str(e))
+        if stop.is_set() and getattr(self, "offline", False):
+            out, ok = "[오류] 인터넷이 끊겨 중단했습니다", False
+        elif stop.is_set() and not self.stop.is_set():
+            out, ok = "[오류] 다른 AI들보다 많이 늦어 이번 회의에서는 제외했습니다", False
+        if stream and ok and "".join(streamed).strip() != out.strip():
+            self.emit({"replace": out})       # 중간 독백(도구 사용 전 문장)을 빼고 최종 답만 남긴다
+        self.emit({"tool_end": {"id": cid, "name": "agent", "output": out, "secs": round(time.time() - t0), "files": []}})
+        if ok:
+            self.partial.append((cloud.NAMES[who], role, out))
+            if stream:
+                self.answered = True
+        return out, ok
+
+    def fallback(self, prefer, role, make_prompt, **kw):  # noqa
+        """prefer 순서로 시도하고, 막히면(한도·로그인·시간 초과·빈 응답) 다음 AI로 넘긴다. (who, out, ok)"""
+        excl = set(kw.pop("exclude", []) or [])
+        av = cloud.available()
+        order = [w for w in prefer + [x for x in providers.ORDER if x not in prefer]
+                 if av.get(w) and w not in excl]
+        for i, who in enumerate(order):
+            if self.stop.is_set() or getattr(self, "offline", False):
+                break
+            out, ok = self.agent(who, role, make_prompt(who), **kw)
+            if ok:
+                return who, out, True
+            nxt = next((cloud.NAMES[w] for w in order[i + 1:] if not cloud.cooling(w)), "로컬 AI")
+            if not getattr(self, "offline", False):
+                self.emit({"badge": f"{cloud.NAMES[who]}가 {self.why.get(who, '응답 실패')}로 막혀 {nxt}로 이어서 합니다"})
+        return None, "", False
+
+    def parallel(self, jobs, grace=None):
+        """여러 AI를 동시에 실행. grace 초가 주어지면, 하나만 남았을 때 그만큼만 더 기다리고 넘어간다."""
+        res = [(f"[오류] 시간 안에 답하지 못해 제외했습니다", False)] * len(jobs)
+        done = threading.Semaphore(0)
+        stops = [threading.Event() for _ in jobs]
+
+        def go(i, args):
+            try:
+                res[i] = self.agent(*args[0], stop=stops[i], **args[1])
+            finally:
+                done.release()
+        ts = [threading.Thread(target=go, args=(i, j), daemon=True) for i, j in enumerate(jobs)]
+        [t.start() for t in ts]
+        for k in range(len(ts)):
+            last = grace and len(ts) > 2 and k == len(ts) - 1
+            if not done.acquire(timeout=grace if last else None):
+                [e.set() for e in stops]          # 늦은 AI 중단 → 카드에 '제외' 표시
+                done.acquire(timeout=5)
+                break
+        return list(res)
+
+    def watch_net(self):
+        """작업 중 인터넷이 끊기면(두 번 연속 확인) 온라인 AI를 멈춰 로컬이 바로 이어받게 한다."""
+        misses = 0
+        while not self.finished.is_set():
+            self.finished.wait(8)
+            if self.finished.is_set():
+                return
+            misses = 0 if cloud.online(max_age=0) else misses + 1
+            if misses >= 3:                       # 약 25초 동안 세 곳 모두 연결 실패일 때만 '끊김'으로 본다
+                self.offline = True
+                [e.set() for e in self.events]
+                return
+
+    def run(self):
+        self.finished, self.offline = threading.Event(), False
+        threading.Thread(target=self.watch_net, daemon=True).start()
+        try:
+            self._run()
+        finally:
+            self.finished.set()
+
+    def _run(self):
+        d = self.d
+        msgs = d.get("messages", [])
+        last = next((m for m in reversed(msgs) if m.get("role") == "user"), {})
+        text = last.get("content", "")
+        kind = "code" if d.get("kind") == "code" else "chat"
+        conv_id = safe_id(d.get("conv"))
+        folder = os.path.expanduser(d.get("folder") or "")
+        if folder and os.path.isdir(folder):
+            self.work = Path(folder).resolve()
+        else:
+            self.work = WORK / conv_id
+            self.work.mkdir(parents=True, exist_ok=True)
+        images = []
+        for i, b64 in enumerate(last.get("images") or []):
+            p = self.work / ".studio_inbox" / f"image_{int(time.time())}_{i}.png"
+            p.parent.mkdir(exist_ok=True)
+            p.write_bytes(base64.b64decode(b64))
+            images.append(str(p))
+        imgs = ("[첨부 이미지 — 파일을 열어 확인한다]\n" + "\n".join(images) + "\n") if images else ""
+        hist = _hist(msgs)
+        ctx = cloud.realtime_context(True)
+        ctx += "\n\n[사용자 프로필·답변 규칙 — 반드시 따른다]\n" + profile_text()
+        px = project_extras(self.work, text)
+        if px:
+            ctx += "\n\n" + px
+        try:
+            nx = cloud.naver_context(text, cloud.location())
+        except Exception:
+            nx = ""
+        if nx:
+            ctx += "\n\n" + nx
+        skill = d.get("skill") or route_skill(text, bool(images))
+        sk = SKILLS / (skill or "_") / "SKILL.md"
+        if skill and sk.exists():
+            body = re.sub(r"^---.*?---\s*", "", sk.read_text(encoding="utf-8"), flags=re.S)
+            ctx += f"\n\n[이 요청에 적용할 작업 지침 — 스킬 '{skill}' (파일: {sk})]\n" + body[:7000]
+            self.emit({"route": {"skill": skill, "tools": True}})
+        exam = skill == "smart-mobility-exam"
+        av = cloud.available()
+        members = [m for m in providers.ORDER if av.get(m)] if self.target == "meeting" else [self.target]
+        if not members:
+            return     # 모두 쉬는 중 → 로컬이 이어받는다
+
+        if IMG_WORDS.search(text) and not images:
+            task = "image"
+        elif kind == "code" or CODE_HINT.search(text) and folder:
+            task = "code"
+        elif PAPER_WORDS.search(text) and MAKE_WORDS.search(text):
+            task = "paper"
+        elif FILE_WORDS.search(text) and MAKE_WORDS.search(text):
+            task = "doc"
+        elif folder and (MAKE_WORDS.search(text) or re.search(r"고쳐|수정|정리해|분석", text)):
+            task = "task"
+        else:
+            task = "chat"
+
+        label = "Nexus 회의" if len(members) > 1 else cloud.NAMES[members[0]]
+        self.emit({"badge": f"온라인 · {label}" + ("" if task == "chat" else " · " + {"code": "코드 작업", "doc": "문서 파일", "paper": "논문·보고서", "image": "이미지 생성", "task": "파일 작업"}[task])})
+
+        if task == "chat":
+            if len(members) == 1:
+                one = lambda w: ASK_PROMPT.format(ctx=ctx, name=cloud.NAMES[w], others="없음", strength=cloud.STRENGTH[w],
+                                                  hist=hist, text=text, imgs=imgs).replace("다른 AI(없음)와 함께 사용자 질문에 대한 짧은 회의에 참여한다. ", "")
+                self.fallback([members[0]], "답변", one, stream=True, timeout=600, images=images)
+                return
+            names = lambda w: ", ".join(cloud.NAMES[m] for m in members if m != w)
+            jobs = [((w, "의견", ASK_PROMPT.format(ctx=ctx, name=cloud.NAMES[w], others=names(w), strength=cloud.STRENGTH[w],
+                                                  hist=hist, text=text, imgs=imgs)), {"timeout": 300, "images": images})
+                    for w in members]
+            res = self.parallel(jobs, grace=60)
+            good = [(w, r[0]) for w, r in zip(members, res) if r[1]]
+            if not good:
+                if cloud.online(max_age=0):
+                    self.emit({"error": "세 AI 모두 응답하지 못했습니다 — 로그인 상태를 확인하세요"})
+                return
+            if len(good) == 1:
+                self.emit({"message": {"role": "assistant", "content": good[0][1]}})
+                self.answered = True
+                return
+            answers = "\n\n".join(f"[{cloud.NAMES[w]}의 답변]\n{a}" for w, a in good)
+            _, _, ok = self.fallback([pick_lead(members, "chat")], "최종 정리", lambda w: SYNTH_PROMPT.format(ctx=ctx, hist=hist, text=text, answers=answers),
+                                     stream=True, timeout=400)
+            if not ok and not getattr(self, "offline", False):      # 정리 담당이 모두 막히면 가장 긴 답을 그대로
+                self.emit({"message": {"role": "assistant", "content": max(good, key=lambda x: len(x[1]))[1]}})
+                self.answered = True
+            return
+
+        # ---- 파일·코드·문서·이미지 작업 (Nexus 협업)
+        #  코드:   설계 회의(전원 병렬) → 합의된 완료 조건 → 실행 담당 구현·테스트 → 전원 diff 교차 검토 → 수정 (최대 2회 반복)
+        #  문서·논문: 분담 자료 조사(전원 병렬, 출처 포함) → 실행 담당 제작 → 전원 검토(파일·슬라이드 확인) → 수정 (최대 2회)
+        lead = pick_lead(members, task)
+        others = [m for m in members if m != lead]
+        if exam and task in ("code", "task"):
+            others = []          # 시험 중 코드 단계는 속도 우선: 한 AI가 바로 실행
+        self.emit({"badge": f"Nexus · 실행 담당 {cloud.NAMES[lead]}" + (" · 함께: " + ", ".join(cloud.NAMES[m] for m in others) if others else "")})
+        before = snapshot(self.work)
+        cp0 = checkpoints.create(self.work, "Nexus 작업 전")
+        plan = ""
+        if others and task in ("code", "task"):
+            res = self.parallel([((w, "설계", PLAN_PROMPT.format(ctx=ctx, work=self.work, name=cloud.NAMES[w], lead=cloud.NAMES[lead],
+                                                               hist=hist, text=text, imgs=imgs)), {"timeout": 300, "images": images})
+                                 for w in others], grace=90)
+            tips = [f"[{cloud.NAMES[w]} 설계안]\n{r[0]}" for w, r in zip(others, res) if r[1]]
+            plan = "\n\n".join(tips)
+        elif others and task in ("doc", "paper"):
+            focus = research_focus(others, task)
+            res = self.parallel([((w, "자료 조사", RESEARCH_PROMPT.format(ctx=ctx, work=self.work, name=cloud.NAMES[w], lead=cloud.NAMES[lead],
+                                                                       hist=hist, text=text, imgs=imgs, focus=focus[w])), {"timeout": 360, "images": images})
+                                 for w in others], grace=120)
+            tips = [f"[{cloud.NAMES[w]} 조사 — {focus[w]}]\n{r[0]}" for w, r in zip(others, res) if r[1]]
+            plan = "\n\n".join(tips)
+        advice = ""
+        if plan:
+            label = "동료 AI 설계안 — 공통된 완료 조건은 모두 지키고, 서로 다르면 더 나은 쪽을 골라 이유를 보고에 적는다" if task in ("code", "task") \
+                else "팀이 조사한 자료 — 사실·숫자·인용은 이 자료(출처 포함)를 우선 쓰고, 출처 없는 내용은 만들지 않는다"
+            advice = f"\n[{label}]\n{plan[:14000]}\n"
+        guide = GUIDE[task].format(toolkit=TOOLKIT, skill=HOME / ".claude-local/skills/office-files/SKILL.md")
+        def exec_prompt(w):
+            p = EXEC_PROMPT.format(ctx=ctx, work=self.work, name=cloud.NAMES[w], hist=hist, text=text,
+                                   imgs=imgs, advice=advice, guide=guide)
+            if w != lead:        # 앞 AI가 막혀 이어받는 경우: 지금까지 바뀐 파일과 진행 상황을 넘긴다
+                now = snapshot(self.work)
+                ch = [f for f, t in now.items() if before.get(f) != t and ".studio_" not in f]
+                done = "\n".join(f"- {o[:1500]}" for n, r, o in self.partial if r == "실행")
+                p += ("\n\n[이어받기] 앞의 실행 담당이 중간에 막혔다. 작업 폴더의 현재 상태에서 이어서 끝낸다.\n"
+                      "지금까지 바뀐 파일: " + (", ".join(Path(f).name for f in ch) or "없음") + ("\n진행 기록:\n" + done if done else ""))
+            return p
+        lead_used, report, ok = self.fallback([lead], "실행", exec_prompt, edit=True, timeout=1800, images=images,
+                                              exclude=[w for w in providers.ORDER if not cloud.can_edit(w)])
+        if ok and lead_used != lead:
+            lead = lead_used
+            others = [m for m in members if m != lead]
+        rounds = 2 if task in ("code", "doc", "paper", "task") else 1
+        for rnd in range(1, rounds + 1):
+            if not (ok and others) or self.stop.is_set():
+                break
+            self.emit({"review": True})
+            diff = change_summary(self.work, cp0, before, task)
+            tmpl = CODE_REVIEW_PROMPT if task in ("code", "task") else DOC_REVIEW_PROMPT if task in ("doc", "paper") else None
+            if tmpl:
+                mk = lambda w: tmpl.format(ctx=ctx, work=self.work, name=cloud.NAMES[w], lead=cloud.NAMES[lead], text=text, round=rnd,
+                                           plan=(plan or "(없음)")[:8000], report=report[:4000], diff=diff)
+            else:
+                mk = lambda w: REVIEW_PROMPT.format(ctx=ctx, work=self.work, name=cloud.NAMES[w], lead=cloud.NAMES[lead],
+                                                    text=text, report=report[:4000])
+            res = self.parallel([((w, f"검토 {rnd}차", mk(w)), {"timeout": 420}) for w in others], grace=120)
+            issues = [f"[{cloud.NAMES[w]}]\n{r[0]}" for w, r in zip(others, res) if r[1] and not r[0].lstrip("`* ").upper().startswith("OK")]
+            if not issues:
+                self.emit({"badge": f"Nexus · {rnd}차 검토 통과 — 모든 AI가 OK"})
+                break
+            if self.stop.is_set():
+                break
+            fix, ok2 = self.agent(lead, f"검토 반영 {rnd}차", FIX_PROMPT.format(ctx=ctx, work=self.work, name=cloud.NAMES[lead], text=text,
+                                                                              reviews="\n\n".join(issues)), edit=True, timeout=1500)
+            if not ok2:
+                break
+            report = report + f"\n\n**{rnd}차 검토 반영:** " + fix
+        after = snapshot(self.work)
+        changed = [f for f, t in after.items() if before.get(f) != t and "/.studio_" not in f and not Path(f).name.startswith(".studio_")]
+        files = []
+        for f in changed[:20]:
+            fe = file_entry(f, self.work)
+            if f.endswith(".pptx"):
+                fe["previews"] = pptx_previews(f)
+            files.append(fe)
+        if files:
+            self.emit({"tool_start": {"id": "files", "name": "files", "args": {}}})
+            self.emit({"tool_end": {"id": "files", "name": "files", "output": f"{len(files)}개 파일", "files": files}})
+        if ok:
+            self.emit({"message": {"role": "assistant", "content": report}})
+            self.answered = True
+
+
+class H(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.0"
+
+    def log_message(self, *a):
+        pass
+
+    def send_json(self, obj, code=200):
+        b = json.dumps(obj, ensure_ascii=False).encode()
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(b)))
+        self.end_headers()
+        self.wfile.write(b)
+
+    def body(self):
+        n = int(self.headers.get("Content-Length") or 0)
+        return json.loads(self.rfile.read(n) or b"{}")
+
+    def polish_all(self, paths, model, work, polished):
+        """PPT 제목 다듬기 — 파일이 마지막으로 다듬은 뒤 바뀌었을 때만 한다."""
+        for f in [x for x in paths if x.endswith(".pptx") and os.path.exists(x)]:
+            mt = os.path.getmtime(f)
+            if polished.get(f) == mt:
+                continue
+            self.emit({"tool_start": {"name": "polish_titles", "args": {"path": f}}})
+            try:
+                n, changed = polish_titles(f, model)
+            except Exception as e:
+                n, changed = 0, [f"(건너뜀: {e})"]
+            fe = file_entry(f, work)
+            fe["previews"] = pptx_previews(f)
+            self.emit({"tool_end": {"name": "polish_titles",
+                                    "output": (f"[성공] 제목 {n}개를 결론 문장으로 바꿈\n" + "\n".join(changed)) if n else "[성공] 바꿀 제목 없음",
+                                    "files": [fe]}})
+            polished[f] = os.path.getmtime(f)
+
+    def emit(self, obj):
+        self._streamed = True
+        self.wfile.write(json.dumps(obj, ensure_ascii=False).encode() + b"\n")
+        self.wfile.flush()
+
+    def do_GET(self):
+        p = urllib.parse.unquote(self.path.split("?")[0])
+        if p == "/onboard.js":
+            b = (APP / "onboard.js").read_bytes()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/javascript; charset=utf-8")
+            self.send_header("Content-Length", str(len(b)))
+            self.send_header("Cache-Control", "no-cache")
+            self.end_headers()
+            return self.wfile.write(b)
+        if p in ("/", "/index.html"):
+            b = (APP / "index.html").read_bytes()
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(b)))
+            self.end_headers()
+            return self.wfile.write(b)
+        if p == "/api/ai/status":
+            st = cloud.settings()
+            stats = providers.all_status(fresh="fresh=1" in self.path)
+            return self.send_json({
+                "ais": providers.chosen(), "configured": isinstance(st.get("ais"), list),
+                "catalog": [dict(id=w, **providers.AI[w]) for w in providers.ORDER],
+                "status": stats,
+                "models": {w: [{"id": m, "name": n, "levels": lv} for m, n, lv in providers.models_for(w)] for w in providers.ORDER},
+                "current": {w: {"model": cloud.model_of(w), "effort": (st.get("effort") or {}).get(w, "auto")} for w in providers.ORDER},
+                "lead": st.get("lead") or {}, "lead_auto": {t: pick_lead([w for w in providers.ORDER if cloud.available().get(w)] or ["claude"], t)
+                                                           for t in ("code", "doc", "paper", "chat")},
+                "assistant_name": st.get("assistant_name") or "Neo", "agent_browser": bool(st.get("agent_browser")),
+                "os": "windows" if osutil.WIN else "mac" if osutil.MAC else "linux"})
+        if p == "/api/local/catalog":
+            hw = providers.hardware()
+            try:
+                have = [m["name"] for m in json.load(ollama("/api/tags")).get("models", [])]
+                running = True
+            except Exception:
+                have, running = [], False
+            lm = cloud.settings().get("local_models") or {}
+            return self.send_json({"hardware": hw, "models": providers.local_recommend(hw), "installed": have,
+                                   "ollama": running, "ollama_installed": bool(osutil.which("ollama", "/Applications/Ollama.app/Contents/Resources/ollama")),
+                                   "local_models": lm, "pulls": PULLS})
+        if p == "/api/auth/me":
+            try:
+                u = account.me()
+            except Exception:
+                u = None
+            if u and u.get("name"):
+                st = cloud.settings()
+                if st.get("user_name") != u["name"]:
+                    st["user_name"] = u["name"]
+                    cloud.SETTINGS.write_text(json.dumps(st, ensure_ascii=False, indent=1), encoding="utf-8")
+            return self.send_json({"user": u, "configured": bool(account.conf()[0]), "device": account.device_id()[:8]})
+        if p in ("/auth/callback", "/auth/naver"):
+            q = dict(urllib.parse.parse_qsl(urllib.parse.urlparse(self.path).query))
+            try:
+                if q.get("error") or q.get("error_description"):
+                    raise account.AuthError(q.get("error_description") or q.get("error"))
+                if p == "/auth/callback" and not q.get("code"):
+                    raise StopIteration
+                if p == "/auth/naver":
+                    account.naver_finish(q.get("code", ""), q.get("state", ""), f"http://localhost:{PORT}/auth/naver")
+                else:
+                    account.oauth_finish(q.get("code", ""), q.get("state", ""))
+                msg, ok = "로그인했어요. 이 창을 닫고 NEO로 돌아가세요.", True
+            except StopIteration:
+                msg, ok = "이메일 인증이 끝났어요. NEO로 돌아가 로그인해 주세요.", True
+            except Exception as e:
+                msg, ok = f"로그인하지 못했어요: {e}", False
+            b = (f"<!doctype html><meta charset=utf-8><title>NEO</title><body style='font-family:-apple-system,sans-serif;display:grid;place-items:center;height:90vh;background:#0b0b12;color:#fff'>"
+                 f"<div style='text-align:center'><div style='font-size:42px'>{'✓' if ok else '!'}</div><p>{msg}</p></div>"
+                 "<script>setTimeout(()=>window.close(),1500)</script>").encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(b)))
+            self.end_headers()
+            return self.wfile.write(b)
+        m = re.match(r"^/files/([\w-]+)/(.+)$", p)
+        r = re.match(r"^/raw/([0-9a-f]{16})(/.*)?$", p)
+        if m or r:
+            if r:  # 도구가 보여준 파일만 (FILE_REG에 등록된 것)
+                if r.group(1) not in FILE_REG:
+                    load_registry()
+                f = Path(FILE_REG.get(r.group(1), "/nonexistent"))
+            else:
+                base = (WORK / safe_id(m.group(1))).resolve()
+                f = (base / m.group(2)).resolve()
+                if not str(f).startswith(str(base)):
+                    return self.send_json({"error": "not found"}, 404)
+            if not f.is_file():
+                return self.send_json({"error": "not found"}, 404)
+            b = f.read_bytes()
+            self.send_response(200)
+            self.send_header("Content-Type", mimetypes.guess_type(f.name)[0] or "application/octet-stream")
+            self.send_header("Content-Length", str(len(b)))
+            self.send_header("Content-Disposition", "inline; filename*=UTF-8''" + urllib.parse.quote(f.name))
+            self.end_headers()
+            return self.wfile.write(b)
+        if p == "/api/files":
+            q = dict(urllib.parse.parse_qsl(urllib.parse.urlparse(self.path).query))
+            fo = os.path.expanduser(q.get("folder") or "")
+            w = Path(fo).resolve() if fo and os.path.isdir(fo) else WORK / safe_id(q.get("conv"))
+            items = []
+            if (fo or q.get("conv")) and w.is_dir() and w != HOME and w != WORK:
+                for f in walk(w, limit=1500):
+                    try:
+                        items.append(str(f.relative_to(w)))
+                    except ValueError:
+                        pass
+            return self.send_json({"files": sorted(items)[:1500]})
+        if p == "/api/publish/status":
+            q = dict(urllib.parse.parse_qsl(urllib.parse.urlparse(self.path).query))
+            w = checkpoints.work_of(q.get("wid", ""))
+            return self.send_json({**publish.status(), "record": publish.record(w) if w else {}})
+        if p == "/api/checkpoint/diff":
+            q = dict(urllib.parse.parse_qsl(urllib.parse.urlparse(self.path).query))
+            w = checkpoints.work_of(q.get("wid", ""))
+            if not w:
+                return self.send_json({"diff": ""}, 404)
+            return self.send_json({"diff": checkpoints.diff(w, q.get("a", ""), q.get("b", ""), q.get("path") or None)})
+        if p.startswith("/preview/"):
+            # 만든 웹페이지 라이브 미리보기 (그 작업 폴더 안의 파일만)
+            parts = p.split("/", 3)
+            w = checkpoints.work_of(parts[2] if len(parts) > 2 else "")
+            rel = parts[3] if len(parts) > 3 else "index.html"
+            f = (w / rel).resolve() if w else None
+            if not f or not str(f).startswith(str(w)) or not f.exists():
+                self.send_response(404); self.end_headers(); return
+            if f.is_dir():
+                f = f / "index.html"
+            b = f.read_bytes()
+            self.send_response(200)
+            self.send_header("Content-Type", (mimetypes.guess_type(f.name)[0] or "application/octet-stream") + ("; charset=utf-8" if f.suffix in (".html", ".htm", ".css", ".js", ".txt", ".json", ".svg") else ""))
+            self.send_header("Content-Length", str(len(b)))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            return self.wfile.write(b)
+        if p == "/api/settings":
+            st = cloud.settings()
+            loc = cloud.location() if cloud.online() else cloud.device_location()
+            st["detected"] = (loc or {}).get("city", "")
+            st["detected_src"] = (loc or {}).get("src", "")
+            st["vercel_set"] = bool((st.pop("vercel", None) or {}).get("token"))
+            tm = st.pop("tmap", None) or {}
+            st["tmap_set"] = bool(tm.get("key"))
+            st["tmap_daily"] = cloud.tmap_conf()[1]
+            st["tmap_used"] = cloud.tmap_used()
+            nsr = st.pop("naver_search", None) or {}
+            st["naver_search_id"] = nsr.get("id", "")
+            st["naver_search_secret_set"] = bool(nsr.get("secret"))
+            nm = st.pop("naver_map", None) or {}
+            st["naver_id"] = nm.get("id", "")
+            st["naver_secret_set"] = bool(nm.get("secret"))
+            dl = cloud.device_location(max_age=7 * 24 * 3600)
+            st["me"] = {"lat": dl["lat"], "lon": dl["lon"]} if dl else None
+            st["choices"] = {k: cloud.MODELS[k] for k in providers.ORDER}
+            st["liner_set"] = bool((st.pop("liner", None) or {}).get("key"))
+            st["force_offline"] = (UDATA / ".force_offline").exists()
+            st["current"] = {k: cloud.model_of(k) for k in cloud.MODELS}
+            st["effort_choices"] = cloud.effort_choices()
+            st["effort_current"] = {k: (st.get("effort") or {}).get(k) or "auto" for k in cloud.MODELS}
+            return self.send_json(st)
+        if p == "/api/net":
+            return self.send_json({"online": cloud.online(), "agents": cloud.available()})
+        if p == "/api/status":
+            try:
+                v = json.load(ollama("/api/version"))
+                ps = json.load(ollama("/api/ps"))
+                return self.send_json({"ok": True, "version": v.get("version"),
+                                       "loaded": [m["name"] for m in ps.get("models", [])]})
+            except Exception as e:
+                return self.send_json({"ok": False, "error": str(e)})
+        if p == "/api/models":
+            try:
+                tags = json.load(ollama("/api/tags"))
+                return self.send_json([{"name": m["name"], "size": m.get("size", 0), "caps": capabilities(m["name"])}
+                                       for m in tags.get("models", [])])
+            except Exception:
+                return self.send_json([])
+        if p == "/api/isdir":
+            q = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query).get("p", [""])[0]
+            return self.send_json({"ok": bool(q) and os.path.isdir(os.path.expanduser(q))})
+        if p == "/api/skills":
+            return self.send_json(list_skills())
+        if p == "/api/conversations":
+            items = []
+            for f in DATA.glob("*.json"):
+                try:
+                    d = json.loads(f.read_text(encoding="utf-8"))
+                    ans = next((m.get("content", "") for m in reversed(d.get("messages", []))
+                                if m.get("role") == "assistant" and m.get("content")), "")
+                    preview = re.sub(r"[#*`>|\-\n]+", " ", ans).strip()[:60]
+                    items.append({"id": d["id"], "title": d.get("title", ""), "preview": preview, "kind": d.get("kind", "chat"),
+                                  "updated": d.get("updated", f.stat().st_mtime)})
+                except Exception:
+                    pass
+            return self.send_json(sorted(items, key=lambda x: -float(x["updated"] or 0)))
+        m = re.match(r"^/api/conversations/([\w-]+)$", p)
+        if m:
+            f = DATA / f"{safe_id(m.group(1))}.json"
+            return self.send_json(json.loads(f.read_text(encoding="utf-8"))) if f.exists() \
+                else self.send_json({"error": "not found"}, 404)
+        self.send_json({"error": "not found"}, 404)
+
+    def do_PUT(self):
+        m = re.match(r"^/api/conversations/([\w-]+)$", self.path)
+        if not m:
+            return self.send_json({"error": "bad path"}, 400)
+        d = self.body()
+        d["id"] = safe_id(m.group(1))
+        d["updated"] = time.time()
+        (DATA / f"{d['id']}.json").write_text(json.dumps(d, ensure_ascii=False), encoding="utf-8")
+        account.push_async("conversation", d["id"], d, updated=d["updated"])
+        self.send_json({"ok": True})
+
+    def do_DELETE(self):
+        m = re.match(r"^/api/conversations/([\w-]+)$", self.path)
+        f = DATA / f"{safe_id(m.group(1))}.json" if m else None
+        if f and f.exists():
+            f.unlink()
+            account.push_async("conversation", f.stem, {}, deleted=True)
+        self.send_json({"ok": True})
+
+    def do_POST(self):
+        if self.path == "/api/chat":
+            return self.chat()
+        if self.path == "/api/handoff":
+            b = self.body()
+            f = DATA / f"{safe_id(b.get('conv'))}.json"
+            if not f.exists():
+                return self.send_json({"ok": False, "error": "대화를 먼저 저장해 주세요"})
+            conv = json.loads(f.read_text(encoding="utf-8"))
+            memo = datamove.handoff_memo(conv, profile_text(), ask_any)
+            datamove.copy_to_clipboard(memo)
+            target = b.get("target") if b.get("target") in datamove.APPS else "claude"
+            opened = datamove.open_target(target, bool(b.get("web")))
+            return self.send_json({"ok": True, "memo": memo, "opened": opened})
+        if self.path == "/api/memory-pack":
+            b = self.body()
+            pack = datamove.memory_pack(profile_text(6000))
+            if b.get("target") in pack:
+                datamove.copy_to_clipboard(pack[b["target"]])
+                opened = datamove.open_target(b["target"], bool(b.get("web")))
+                return self.send_json({"ok": True, "opened": opened, "text": pack[b["target"]]})
+            return self.send_json(pack)
+        if self.path == "/api/export":
+            path, n = datamove.export_zip(DATA, CONFIG, UDATA)
+            osutil.open_path(path, reveal=True)
+            return self.send_json({"ok": True, "path": str(path), "count": n})
+        if self.path == "/api/import":
+            n = int(self.headers.get("Content-Length") or 0)
+            raw = self.rfile.read(n)
+            name = urllib.parse.unquote(self.headers.get("X-Filename") or "import.zip")
+            src, convs = datamove.parse_import(name, raw)
+            import hashlib
+            ids = []
+            for c in convs:
+                if c.get("_src") == "NEO 백업":
+                    cid = safe_id(c.get("id"))
+                    c.pop("_src", None)
+                else:
+                    key = (c["_src"] + c["title"] + (c["messages"][0]["content"][:200] if c["messages"] else "")).encode()
+                    cid = "imp" + hashlib.sha1(key).hexdigest()[:12]
+                    c = {"id": cid, "title": f"[{c['_src']}] {c['title']}"[:80], "kind": "chat", "imported_from": c["_src"],
+                         "messages": c["messages"], "updated": float(c.get("updated") or time.time())}
+                f = DATA / f"{cid}.json"
+                if not f.exists():
+                    f.write_text(json.dumps(c, ensure_ascii=False), encoding="utf-8")
+                    ids.append(cid)
+            return self.send_json({"ok": True, "source": src, "found": len(convs), "added": len(ids), "ids": ids})
+        if self.path == "/api/memory-candidates":
+            b = self.body()
+            texts = []
+            for cid in (b.get("ids") or [])[:60]:
+                f = DATA / f"{safe_id(cid)}.json"
+                if f.exists():
+                    c = json.loads(f.read_text(encoding="utf-8"))
+                    texts.append(f"# {c.get('title', '')}\n" + "\n".join(
+                        m["content"][:600] for m in c.get("messages", []) if m.get("role") == "user"))
+            if not texts:
+                return self.send_json({"items": []})
+            out = ask_any(datamove.MEMORY_PROMPT.format(profile=profile_text(), text="\n\n".join(texts)[:30000]), timeout=240)
+            return self.send_json({"items": datamove.extract_json_list(out)})
+        if self.path == "/api/memory-save":
+            items = [str(x).strip() for x in self.body().get("items") or [] if str(x).strip()]
+            if items:
+                f = CONFIG / "CLAUDE.md"
+                f.write_text(f.read_text(encoding="utf-8").rstrip() + f"\n\n## 다른 AI 기록에서 가져온 기억 ({datetime_now()})\n\n"
+                             + "\n".join(f"- {x}" for x in items) + "\n", encoding="utf-8")
+            return self.send_json({"ok": True, "saved": len(items)})
+        if self.path == "/api/publish":
+            b = self.body()
+            w = checkpoints.work_of(str(b.get("wid", "")))
+            if not w:
+                return self.send_json({"ok": False, "error": "작업 폴더를 찾지 못했습니다"}, 404)
+            try:
+                t, name = b.get("target"), str(b.get("name") or w.name)
+                if t == "github":
+                    r = publish.github_push(w, name, private=b.get("private", True) is not False)
+                elif t == "pages":
+                    try:
+                        r = publish.github_pages(w, name, make_public=b.get("make_public") is True)
+                    except publish.NeedPublic as e:
+                        return self.send_json({"ok": False, "need_public": True, "error": str(e)}, 409)
+                elif t == "vercel":
+                    r = publish.vercel_deploy(w, name)
+                else:
+                    return self.send_json({"ok": False, "error": "알 수 없는 대상"}, 400)
+                return self.send_json({"ok": True, **r})
+            except Exception as e:
+                return self.send_json({"ok": False, "error": str(e)}, 400)
+        if self.path == "/api/checkpoint/restore":
+            b = self.body()
+            w = checkpoints.work_of(str(b.get("wid", "")))
+            if not w:
+                return self.send_json({"ok": False, "error": "작업 폴더를 찾지 못했습니다"}, 404)
+            try:
+                r = checkpoints.restore(w, str(b.get("to", "")))
+                return self.send_json({"ok": True, **r})
+            except Exception as e:
+                return self.send_json({"ok": False, "error": str(e)}, 400)
+        if self.path.startswith("/api/ai/"):
+            b = self.body()
+            act = self.path.rsplit("/", 1)[1]
+            who = b.get("who")
+            if act == "choose":
+                ais = providers.set_chosen(b.get("ais") or [])
+                account.push_settings()
+                return self.send_json({"ok": True, "ais": ais})
+            if act in ("login", "install") and who in providers.AI:
+                return self.send_json(getattr(providers, act)(who))
+            if act == "liner":
+                st = cloud.settings()
+                st["liner"] = {"key": str(b.get("key") or "").strip()}
+                cloud.SETTINGS.write_text(json.dumps(st, ensure_ascii=False, indent=1), encoding="utf-8")
+                providers._ST.pop("liner", None)
+                return self.send_json({"ok": True, "set": bool(st["liner"]["key"])})
+            if act == "lead":
+                st = cloud.settings()
+                ld = st.setdefault("lead", {})
+                task = b.get("task") or "all"
+                if who in providers.AI:
+                    ld[task] = who
+                else:
+                    ld.pop(task, None)
+                cloud.SETTINGS.write_text(json.dumps(st, ensure_ascii=False, indent=1), encoding="utf-8")
+                account.push_settings()
+                return self.send_json({"ok": True, "lead": ld})
+            if act == "prefs":
+                st = cloud.settings()
+                if "assistant_name" in b:
+                    st["assistant_name"] = (str(b["assistant_name"]).strip() or "Neo")[:20]
+                if "agent_browser" in b:
+                    st["agent_browser"] = bool(b["agent_browser"])
+                cloud.SETTINGS.write_text(json.dumps(st, ensure_ascii=False, indent=1), encoding="utf-8")
+                account.push_settings()
+                return self.send_json({"ok": True})
+            return self.send_json({"error": "not found"}, 404)
+        if self.path.startswith("/api/local/"):
+            b = self.body()
+            act = self.path.rsplit("/", 1)[1]
+            if act == "pull":
+                mid = str(b.get("model") or "")
+                if mid not in [m["id"] for m in providers.LOCAL_CATALOG]:
+                    return self.send_json({"error": "목록에 없는 모델"}, 400)
+                start_pull(mid)
+                return self.send_json({"ok": True})
+            if act == "install-ollama":
+                cmd = "winget install -e --id Ollama.Ollama" if osutil.WIN else \
+                    "brew install --cask ollama || open https://ollama.com/download"
+                providers.open_terminal(cmd, "Ollama 설치")
+                return self.send_json({"ok": True, "command": cmd})
+            if act == "set":
+                st = cloud.settings()
+                st["local_models"] = {k: v for k, v in (b.get("local_models") or {}).items() if k in ("core", "coder", "deep", "vision")}
+                cloud.SETTINGS.write_text(json.dumps(st, ensure_ascii=False, indent=1), encoding="utf-8")
+                return self.send_json({"ok": True})
+            if act == "auto":
+                return self.send_json(local_auto())
+            return self.send_json({"error": "not found"}, 404)
+        if self.path.startswith("/api/auth/"):
+            b = self.body()
+            act = self.path.rsplit("/", 1)[1]
+            cb = f"http://localhost:{PORT}/auth/callback"
+            try:
+                if act == "signup":
+                    if len(b.get("password", "")) < 8:
+                        return self.send_json({"error": "비밀번호는 8자 이상으로 정해 주세요"}, 400)
+                    if not (b.get("name") or "").strip():
+                        return self.send_json({"error": "이름을 입력해 주세요"}, 400)
+                    return self.send_json(account.signup(b.get("email", ""), b["password"], b["name"], cb))
+                if act == "login":
+                    return self.send_json(account.login(b.get("email", ""), b.get("password", "")))
+                if act == "logout":
+                    return self.send_json(account.logout())
+                if act == "name":
+                    return self.send_json(account.set_name(b.get("name", "")))
+                if act == "resend":
+                    return self.send_json(account.resend(b.get("email", ""), cb))
+                if act == "sync":
+                    return self.send_json(account.sync_all())
+                if act == "oauth":
+                    prov = b.get("provider")
+                    if prov == "google":
+                        url = account.oauth_url("google", cb)
+                    elif prov == "naver":
+                        url = account.naver_url(f"http://localhost:{PORT}/auth/naver")
+                    else:
+                        return self.send_json({"error": "지원하지 않는 로그인"}, 400)
+                    osutil.open_url(url)
+                    return self.send_json({"ok": True})
+            except account.AuthError as e:
+                return self.send_json({"error": str(e)}, 400)
+            return self.send_json({"error": "not found"}, 404)
+        if self.path == "/api/transit":
+            b = self.body()
+            try:
+                a, z = b["from"], b["to"]
+                r = cloud.tmap_transit((float(a["lat"]), float(a["lon"])), (float(z["lat"]), float(z["lon"])))
+            except (KeyError, TypeError, ValueError):
+                return self.send_json({"error": "출발·도착 좌표가 필요합니다"}, 400)
+            key, daily = cloud.tmap_conf()
+            return self.send_json(dict(r, used=cloud.tmap_used(), daily=daily))
+        if self.path == "/api/route":
+            b = self.body()
+            try:
+                a, z = b["from"], b["to"]
+                r = cloud.naver_route((float(a["lat"]), float(a["lon"])), (float(z["lat"]), float(z["lon"])))
+                links = {m: cloud.naver_dir_link(a, z, m) for m in ("transit", "car", "walk", "bike")}
+                return self.send_json({"route": r, "links": links})
+            except (KeyError, TypeError, ValueError):
+                return self.send_json({"route": None}, 400)
+        if self.path == "/api/geocode":
+            # 지도 블록의 장소에 좌표 채우기 (주소가 있으면 네이버 Geocoding으로 정확히)
+            out = []
+            for pl in (self.body().get("places") or [])[:20]:
+                pl = dict(pl) if isinstance(pl, dict) else {}
+                if str(pl.get("country", "KR")).upper() in ("KR", "대한민국", "한국"):
+                    hit = None
+                    if pl.get("name"):
+                        area = " ".join(str(pl.get("address") or "").split()[:2])
+                        for qq in ((area + " " + pl["name"]).strip(), pl["name"]):
+                            r = cloud.naver_local(qq, 1)
+                            if r and r[0].get("lat"):
+                                hit = r[0]
+                                break
+                    if hit:
+                        pl["lat"], pl["lon"], pl["geo"] = hit["lat"], hit["lon"], "search"
+                        pl["address"] = hit["roadAddress"] or hit["address"] or pl.get("address")
+                        pl.setdefault("category", hit.get("category"))
+                    elif pl.get("address"):
+                        c = cloud.naver_geocode_loose(str(pl["address"]))
+                        if c and (c[2] == "exact" or pl.get("lat") is None):
+                            pl["lat"], pl["lon"], pl["geo"] = c[0], c[1], c[2]
+                out.append(pl)
+            return self.send_json({"places": out})
+        if self.path == "/api/geo":
+            # NEO 앱(맥 위치 서비스)이 보내는 현재 위치
+            d = self.body()
+            try:
+                rec = {"t": time.time(), "lat": float(d["lat"]), "lon": float(d["lon"]), "acc": d.get("acc"),
+                       "city": str(d.get("city") or "")[:40], "district": str(d.get("district") or "")[:40],
+                       "region": str(d.get("region") or "")[:40], "country": str(d.get("country") or "")[:40]}
+            except (KeyError, TypeError, ValueError):
+                return self.send_json({"ok": False}, 400)
+            cloud.DEVICE_LOC.write_text(json.dumps(rec, ensure_ascii=False), encoding="utf-8")
+            cloud._cache.pop("loc", None); cloud._cache.pop("wx", None)
+            return self.send_json({"ok": True})
+        if self.path == "/api/settings":
+            st = cloud.settings()
+            body = self.body()
+            if "force_offline" in body:
+                f = UDATA / ".force_offline"
+                f.touch() if body.pop("force_offline") else (f.unlink() if f.exists() else None)
+                cloud._net["t"] = 0
+            if isinstance(body.get("vercel"), dict) and "token" in body["vercel"]:
+                st["vercel"] = {"token": str(body["vercel"]["token"] or "").strip()}
+            if isinstance(body.get("tmap"), dict):
+                tm = dict(st.get("tmap") or {})
+                if "key" in body["tmap"]:
+                    tm["key"] = str(body["tmap"]["key"] or "").strip()
+                if "daily" in body["tmap"]:
+                    try:
+                        tm["daily"] = max(1, int(body["tmap"]["daily"]))
+                    except (TypeError, ValueError):
+                        pass
+                st["tmap"] = tm
+            if isinstance(body.get("naver_search"), dict):
+                ns = dict(st.get("naver_search") or {})
+                for k in ("id", "secret"):
+                    if k in body["naver_search"]:
+                        ns[k] = str(body["naver_search"][k] or "").strip()
+                st["naver_search"] = ns
+                cloud._LOCAL.clear()
+            if isinstance(body.get("naver_map"), dict):
+                nm = dict(st.get("naver_map") or {})
+                for k in ("id", "secret"):
+                    if k in body["naver_map"]:
+                        nm[k] = str(body["naver_map"][k] or "").strip()
+                st["naver_map"] = nm
+                cloud._GEO.clear()
+            st.update({k: v for k, v in body.items() if k in ("city", "models", "effort", "always_meeting", "assistant_name")})
+            if not st.get("city"):
+                st.pop("city", None)
+            cloud.SETTINGS.write_text(json.dumps(st, ensure_ascii=False, indent=1), encoding="utf-8")
+            account.push_settings()
+            cloud._cache.clear()
+            loc = cloud.location() if cloud.online() else None
+            return self.send_json({"ok": True, "where": f"{loc['city']} ({loc['src']})" if loc else ""})
+        if self.path == "/api/open":
+            # 만든 파일을 기본 앱(Keynote/PowerPoint/미리보기)으로 열거나 Finder에서 보여주기
+            d = self.body()
+            if d.get("path"):
+                f = Path(d["path"]).resolve()
+                ok = str(f).startswith(str(HOME)) and f.exists()
+            else:
+                base = (WORK / safe_id(d.get("conv"))).resolve()
+                f = (base / d.get("name", "")).resolve()
+                ok = str(f).startswith(str(base)) and f.exists()
+            if not ok:
+                return self.send_json({"ok": False, "error": "파일 없음"})
+            osutil.open_path(f, reveal=bool(d.get("reveal")))
+            return self.send_json({"ok": True})
+        if self.path == "/api/open-claude-code":
+            d = self.body()
+            folder = os.path.expanduser(d.get("folder") or "~")
+            alias = {"qwen2.5-coder": "claude-local", "gpt-oss": "claude-agent", "qwen3-vl": "claude-vision"}.get(
+                (d.get("model") or "").split(":")[0], "claude-doc")
+            if not os.path.isdir(folder):
+                return self.send_json({"ok": False, "error": "폴더가 없습니다: " + folder})
+            cmd = f"cd {json.dumps(folder)} && {alias}"
+            if osutil.WIN:
+                providers.open_terminal(f'cd "{folder}"; claude', "NEO 폴더 작업")
+            else:
+                script = f'tell application "Terminal" to do script {json.dumps("zsh -ic " + json.dumps(cmd))}\n' \
+                         'tell application "Terminal" to activate'
+                subprocess.Popen(["osascript", "-e", script])
+            return self.send_json({"ok": True, "command": cmd})
+        self.send_json({"error": "not found"}, 404)
+
+    # ------------------------------------------------------------ chat loop
+    def chat(self):
+        """요청 전·후로 작업 폴더 체크포인트를 찍고, 바뀐 파일이 있으면 '되돌리기·변경 보기' 카드를 보낸다."""
+        d = self.body()
+        self._body_cache = d
+        folder = os.path.expanduser(d.get("folder") or "")
+        work = Path(folder).resolve() if folder and os.path.isdir(folder) else WORK / safe_id(d.get("conv"))
+        if not folder:
+            work.mkdir(parents=True, exist_ok=True)
+        last = next((m for m in reversed(d.get("messages", [])) if m.get("role") == "user"), {})
+        before = checkpoints.create(work, "요청 전: " + (last.get("content") or "")[:120]) if work.is_dir() else None
+        try:
+            self._chat(d)
+        finally:
+            if getattr(self, "_streamed", False) and work.is_dir():
+                after = checkpoints.create(work, "요청 후: " + (last.get("content") or "")[:120])
+                if before and after and before != after:
+                    files = [f for f in checkpoints.stats(work, before, after) if not Path(f["path"]).name.startswith(".studio_")]
+                    if files:
+                        try:
+                            self.emit({"checkpoint": {"wid": checkpoints.wid(work), "before": before, "after": after,
+                                                      "files": files[:40], "html": [f["path"] for f in files if f["path"].endswith((".html", ".htm")) and f["status"] != "deleted"][:5]}})
+                        except Exception:
+                            pass
+
+    def _chat(self, d):
+        model = d.get("model") or "qwen3:14b"
+        offline_fallback, headers_sent = False, False
+        if model.startswith("cloud:"):
+            if cloud.online(max_age=8):
+                self.send_response(200)
+                self.send_header("Content-Type", "application/x-ndjson; charset=utf-8")
+                self.send_header("Cache-Control", "no-cache")
+                self.end_headers()
+                headers_sent = True
+                run = CloudRun(self, d, model[6:])
+                try:
+                    run.run()
+                except (BrokenPipeError, ConnectionResetError):
+                    return
+                except Exception as e:
+                    if cloud.online(max_age=0):
+                        try:
+                            self.emit({"error": f"온라인 처리 중 오류: {e}"})
+                        except Exception:
+                            pass
+                        return
+                if run.answered or run.stop.is_set():
+                    return
+                gone = not cloud.online(max_age=0)
+                # ---- 인터넷이 끊겨 온라인 AI가 마치지 못함 → 같은 응답 안에서 로컬 AI가 이어받는다
+                note = "\n\n".join(f"[{w} · {r}]\n{o[:2500]}" for w, r, o in run.partial) or "(아직 결과 없음)"
+                msgs = [dict(m) for m in d.get("messages", [])]
+                for m in reversed(msgs):
+                    if m.get("role") == "user":
+                        m["content"] = (m.get("content", "") + "\n\n[이어받기] " + ("인터넷이 끊겨" if gone else "사용량 한도·오류로") + " 온라인 AI(Claude·ChatGPT·Gemini)가 이 요청을 끝내지 못했다. "
+                                        "지금까지 나온 결과는 아래와 같다. 이것을 이어받아 요청을 끝까지 완료한다. 같은 작업 폴더의 파일도 그대로 이어서 쓴다.\n" + note)
+                        break
+                d = dict(d, messages=msgs)
+            model = local_model("deep" if d.get("kind") == "code" else "core")
+            offline_fallback = True
+            handoff_why = ("인터넷이 끊겨" if gone else "온라인 AI가 모두 막혀") if headers_sent else ""
+        conv_id = safe_id(d.get("conv"))
+        caps = capabilities(model)
+        kind = "code" if d.get("kind") == "code" else "chat"
+        last = next((m for m in reversed(d.get("messages", [])) if m.get("role") == "user"), {})
+        skill = d.get("skill") or route_skill(last.get("content", ""), bool(last.get("images")))
+        auto = skill if not d.get("skill") else None
+        use_tools = "tools" in caps and (kind == "code" or bool(d.get("tools")) or bool(d.get("folder"))
+                                         or skill in TOOL_SKILLS or bool(ACT_WORDS.search(last.get("content", ""))))
+        folder = os.path.expanduser(d.get("folder") or "")
+        if folder and os.path.isdir(folder):
+            work = Path(folder).resolve()          # 사용자가 고른 작업 폴더
+        else:
+            work = WORK / conv_id                  # 폴더를 안 골랐으면 대화별 임시 작업 폴더
+            work.mkdir(parents=True, exist_ok=True)
+        msgs = [{"role": "system", "content": system_prompt(skill, use_tools, work, bool(folder), kind, last.get("content", "")[:2000])
+                 + "\n\n" + cloud.realtime_context(False)
+                 + (("\n\n" + project_extras(work, last.get("content", ""))) if project_extras(work, last.get("content", "")) else "")
+                 + local_naver(last.get("content", ""))
+                 + "\n이 대화의 앞부분은 온라인 AI(Claude·ChatGPT·Gemini)가 처리했을 수 있다. 이전 대화와 만든 파일을 이어받아 자연스럽게 계속한다."}]
+        for m in d.get("messages", []):
+            mm = {"role": m["role"], "content": m.get("content", "")}
+            if m.get("images") and "vision" in caps:
+                mm["images"] = m["images"]
+            msgs.append(mm)
+        if not headers_sent:
+            self.send_response(200)
+            self.send_header("Content-Type", "application/x-ndjson; charset=utf-8")
+            self.send_header("Cache-Control", "no-cache")
+            self.end_headers()
+        if offline_fallback:
+            self.emit({"badge": f"{handoff_why} 로컬 AI가 이어받아요" if headers_sent else "오프라인 · 로컬 엔진으로 처리"})
+        if auto:
+            self.emit({"route": {"skill": auto, "tools": use_tools}})
+        tools = TOOLS + ([RUN_CMD_TOOL] if kind == "code" else [])
+        max_steps = MAX_CODE_STEPS if kind == "code" else MAX_TOOL_STEPS
+        made_docs, edited, verified_after_edit, reviewed = [], False, False, False
+        nudged, auto_runs = False, 0
+        read_files, code_nudged = [], False
+        fails = {}
+        polished = {}
+        think = bool(d.get("think", kind == "code"))
+        try:
+            for step in range(max_steps + 2):
+                payload = {"model": model, "messages": msgs, "stream": True,
+                           "options": {"num_ctx": CTX}, "keep_alive": "30m"}
+                if "thinking" in caps:
+                    payload["think"] = think
+                if use_tools and step < max_steps:
+                    payload["tools"] = tools
+                content, calls, n_eval = "", [], 0
+                with ollama("/api/chat", payload, timeout=900) as r:
+                    for line in r:
+                        j = json.loads(line)
+                        msg = j.get("message") or {}
+                        if msg.get("tool_calls"):
+                            calls += msg["tool_calls"]
+                        content += msg.get("content", "")
+                        n_eval = j.get("eval_count", n_eval) or n_eval
+                        if j.get("error") or msg.get("content") or msg.get("thinking") or j.get("done"):
+                            j.get("message", {}).pop("tool_calls", None)
+                            self.emit(j)
+                if not calls and use_tools:
+                    # 작은 모델은 긴 코드를 도구 호출(JSON)로 보내다 형식이 깨지곤 한다 → 답변 속 ```python 블록을 대신 실행
+                    blocks = re.findall(r"```(?:python|py)\n(.*?)```", content, re.S)
+                    code = next((b for b in reversed(blocks) if re.search(
+                        r"lcoffice|make_(pptx|pdf|docx|xlsx|chart)|skilltool|\.to_(csv|excel)|savefig|open\([^)]*['\"]w", b)), None)
+                    if code and skill in TOOL_SKILLS and auto_runs < 4 and step < max_steps:
+                        auto_runs += 1
+                        self.emit({"tool_start": {"name": "run_python", "args": {"code": code}}})
+                        result, files = run_tool("run_python", {"code": code}, work, conv_id)
+                        self.emit({"tool_end": {"name": "run_python", "output": result[:3000], "files": files}})
+                        for fe in files:
+                            if fe.get("path", "").endswith((".pptx", ".pdf", ".docx", ".xlsx")) and fe["path"] not in made_docs:
+                                made_docs.append(fe["path"])
+                        msgs += [{"role": "assistant", "content": content},
+                                 {"role": "user", "content": "[앱이 위 python 코드를 실행했다]\n" + result +
+                                  "\n\n오류가 있으면 고친 전체 코드를 다시 쓴다. 성공했으면 결과를 짧게 보고한다."}]
+                        continue
+                    if kind == "code" and not edited and auto_runs < 3 and step < max_steps:
+                        hit = match_full_file(content, read_files)
+                        if hit:
+                            auto_runs += 1
+                            fpath, code = hit
+                            self.emit({"tool_start": {"name": "write_file", "args": {"path": fpath, "content": code}}})
+                            result, files = run_tool("write_file", {"path": fpath, "content": code}, work, conv_id)
+                            self.emit({"tool_end": {"name": "write_file", "output": result[:3000], "files": files}})
+                            if result.startswith("[성공]"):
+                                edited, verified_after_edit = True, False
+                            msgs += [{"role": "assistant", "content": content},
+                                     {"role": "user", "content": f"[앱이 위 코드를 {fpath} 에 저장했다]\n{result}\n\n"
+                                      "이제 run_command 로 실제 실행해서 결과가 맞는지 확인한다. 실패하거나 결과가 이상하면 edit_file 로 고치고 다시 실행한다."}]
+                            continue
+                    if kind == "code" and not edited and not code_nudged and step < max_steps and FIX_WORDS.search(last.get("content", "")):
+                        code_nudged = True
+                        self.emit({"notice": "파일을 직접 고치도록 다시 요청합니다"})
+                        msgs += [{"role": "assistant", "content": content},
+                                 {"role": "user", "content": "[시스템] 아직 파일이 바뀌지 않았다. 답변에 코드를 보여주는 것으로 끝내지 말고, "
+                                  "edit_file 로 실제 파일을 고친 뒤 run_command 로 실행해 확인한다."}]
+                        continue
+                    if not content.strip() and n_eval > 30 and not nudged:
+                        nudged = True
+                        self.emit({"notice": "도구 호출 형식이 깨져 다시 시도합니다"})
+                        msgs.append({"role": "user", "content": "[시스템] 방금 도구 호출 형식이 깨져서 실행되지 않았다. "
+                                     "이번에는 실행할 전체 파이썬 코드를 답변에 ```python 코드 블록 하나로 쓴다. 앱이 그 코드를 그대로 실행한다."})
+                        continue
+                if not calls:
+                    if made_docs:
+                        self.polish_all(made_docs, model, work, polished)
+                    if reviewed or step >= max_steps:
+                        break
+                    if made_docs:
+                        lint = "\n".join(l for l in lint_outputs(made_docs).split("\n") if "주제형" not in l)
+                        if not re.search(r"^- ", lint, re.M):
+                            break          # 자동 점검 통과 → 모델에게 다시 시키지 않는다 (불필요한 재생성 방지)
+                        review = REVIEW_DOC.format(lint=lint)
+                    elif kind == "code" and edited:
+                        review = REVIEW_CODE
+                    else:
+                        break
+                    reviewed = True
+                    self.emit({"review": True})
+                    msgs += [{"role": "assistant", "content": content}, {"role": "user", "content": review}]
+                    continue
+                msgs.append({"role": "assistant", "content": content, "tool_calls": calls})
+                for c in calls:
+                    fn = c.get("function", {})
+                    args = fn.get("arguments") or {}
+                    if isinstance(args, str):
+                        try:
+                            args = json.loads(args)
+                        except ValueError:
+                            args = {"code": args}
+                    self.emit({"tool_start": {"name": fn.get("name"), "args": args}})
+                    key = fn.get("name", "") + json.dumps(args, ensure_ascii=False, sort_keys=True)[:400]
+                    if fails.get(key, 0) >= 2:
+                        result, files = ("[오류] 같은 호출이 이미 두 번 실패했습니다. 같은 방법을 반복하지 말고 다른 방법을 쓰거나, "
+                                         "할 수 없다면 사용자에게 이유를 설명하고 마치세요."), []
+                    else:
+                        result, files = run_tool(fn.get("name"), args, work, conv_id)
+                    if re.match(r"^(\$ [^\n]*\n)?\[(오류|차단|시간 초과)", result):
+                        fails[key] = fails.get(key, 0) + 1
+                    self.emit({"tool_end": {"name": fn.get("name"), "output": result[:3000], "files": files}})
+                    msgs.append({"role": "tool", "content": result, "tool_name": fn.get("name")})
+                    nm = fn.get("name")
+                    for fe in files:
+                        if fe.get("path", "").endswith((".pptx", ".pdf", ".docx", ".xlsx")) and fe["path"] not in made_docs:
+                            made_docs.append(fe["path"])
+                    if nm == "read_file" and not result.startswith("["):
+                        rp = resolve(work, args.get("path", ""))
+                        if rp and str(rp) not in read_files:
+                            read_files.append(str(rp))
+                    if nm in ("edit_file", "write_file") and result.startswith("[성공]"):
+                        edited, verified_after_edit = True, False
+                    elif nm in ("run_command", "run_python") and edited:
+                        verified_after_edit = True
+        except (BrokenPipeError, ConnectionResetError):
+            pass  # 사용자가 '중지'를 누름
+        except urllib.error.HTTPError as e:
+            self.emit({"error": e.read().decode(errors="ignore")})
+        except Exception as e:
+            self.emit({"error": str(e)})
+
+
+if __name__ == "__main__":
+    srv = ThreadingHTTPServer(("127.0.0.1", PORT), H)
+    print(f"Local Claude 실행 중 → http://localhost:{PORT}  (종료: Ctrl+C)")
+    try:
+        srv.serve_forever()
+    except KeyboardInterrupt:
+        sys.exit(0)

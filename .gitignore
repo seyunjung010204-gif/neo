@@ -1,0 +1,19 @@
+# 개인 데이터는 절대 올리지 않는다
+settings.json
+.session.json
+.device_id
+.device_location.json
+.tmap_usage.json
+.force_offline
+publish.json
+data/
+workspace/
+checkpoints/
+backups/
+previews/
+*.log
+__pycache__/
+dist/
+build/
+Output/
+.DS_Store

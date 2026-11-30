@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>CFBundleName</key><string>NEO</string>
+  <key>CFBundleDisplayName</key><string>NEO</string>
+  <key>CFBundleIdentifier</key><string>local.neo.app</string>
+  <key>CFBundleExecutable</key><string>NEO</string>
+  <key>CFBundleIconFile</key><string>AppIcon</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleShortVersionString</key><string>__VERSION__</string>
+  <key>CFBundleVersion</key><string>1</string>
+  <key>LSMinimumSystemVersion</key><string>12.0</string>
+  <key>NSHighResolutionCapable</key><true/>
+  <key>NSLocationUsageDescription</key><string>날씨·주변 정보를 지금 있는 곳 기준으로 알려 드리려고 위치를 사용합니다.</string>
+  <key>NSLocationWhenInUseUsageDescription</key><string>날씨·주변 정보를 지금 있는 곳 기준으로 알려 드리려고 위치를 사용합니다.</string>
+  <key>NSAppTransportSecurity</key><dict><key>NSAllowsLocalNetworking</key><true/></dict>
+  <key>NSHumanReadableCopyright</key><string>개인 비서 AI — 온라인은 Claude·ChatGPT·Gemini, 오프라인은 로컬 AI</string>
+</dict></plist>

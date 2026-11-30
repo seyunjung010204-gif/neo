@@ -1,0 +1,71 @@
+"""NEO 데스크톱 실행기 (윈도우·리눅스, 맥 개발용).
+
+서버(server.py)를 내장 파이썬으로 켜고, 운영체제 기본 웹뷰(윈도우는 WebView2) 창에 띄운다.
+창을 닫으면 서버도 끈다. 사용자 데이터는 %APPDATA%\\NEO (윈도우) 에 저장한다.
+"""
+import os, subprocess, sys, time, urllib.request
+from pathlib import Path
+
+APPDIR = Path(__file__).resolve().parent
+PORT = int(os.environ.get("LOCAL_CLAUDE_PORT", "8787"))
+URL = f"http://localhost:{PORT}/"
+
+
+def data_dir():
+    if sys.platform.startswith("win"):
+        base = Path(os.environ.get("APPDATA") or Path.home()) / "NEO"
+    elif sys.platform == "darwin":
+        base = Path.home() / "Library" / "Application Support" / "NEO"
+    else:
+        base = Path.home() / ".neo"
+    base.mkdir(parents=True, exist_ok=True)
+    return base
+
+
+def alive():
+    try:
+        urllib.request.urlopen(URL + "api/net", timeout=1)
+        return True
+    except Exception:
+        return False
+
+
+def main():
+    env = dict(os.environ)
+    env.setdefault("NEO_DATA", str(data_dir()))
+    env.setdefault("OLLAMA_CONTEXT_LENGTH", "32768")
+    env["PYTHONIOENCODING"] = "utf-8"
+    py = Path(sys.executable)
+    if py.name.lower() == "pythonw.exe":
+        py = py.with_name("python.exe")
+    # AI가 실행하는 python 도 내장 파이썬(PPT·PDF 라이브러리 포함)을 쓰게
+    env["PATH"] = os.pathsep.join([str(py.parent), str(py.parent / "Scripts"), env.get("PATH", "")])
+    proc = None
+    if not alive():
+        log = open(Path(env["NEO_DATA"]) / "server.log", "a", encoding="utf-8")
+        flags = 0x08000000 if sys.platform.startswith("win") else 0      # 콘솔 창 숨김
+        proc = subprocess.Popen([str(py), str(APPDIR / "server.py")], cwd=str(APPDIR), env=env,
+                                stdout=log, stderr=log, creationflags=flags)
+        for _ in range(80):
+            if alive():
+                break
+            time.sleep(0.25)
+    try:
+        import webview
+        webview.create_window("NEO", URL, width=1280, height=840, min_size=(760, 560), background_color="#5E5CE6")
+        webview.start()
+    except ImportError:
+        import webbrowser
+        webbrowser.open(URL)
+        try:
+            while proc and proc.poll() is None:
+                time.sleep(1)
+        except KeyboardInterrupt:
+            pass
+    finally:
+        if proc and proc.poll() is None:
+            proc.terminate()
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,785 @@
+"""온라인 엔진: 인터넷 감지 + 실시간 정보(시각·위치·날씨) + 구독 중인 세 AI(Claude·ChatGPT·Gemini) 호출.
+
+세 AI는 각 회사의 공식 명령줄 도구를 구독 계정으로 로그인해 쓴다 (API 요금 없음, 구독 사용량에서 차감).
+  Claude  → claude  (Claude Code, claude.ai 로그인)
+  ChatGPT → codex   (ChatGPT 앱에 들어 있는 Codex CLI, ChatGPT 로그인)
+  Gemini  → agy     (Google Antigravity CLI, Google 계정 로그인)
+"""
+import json, os, re, shutil, subprocess, threading, time, urllib.error, urllib.parse, urllib.request
+from datetime import datetime
+from pathlib import Path
+
+HOME = Path.home()
+import osutil as _ou
+SETTINGS = _ou.DATA / "settings.json"
+
+
+def _find(name, *extra):
+    for p in [shutil.which(name), *extra]:
+        if p and os.path.exists(p):
+            return p
+    return None
+
+
+import providers, osutil
+
+BIN = {w: providers.bin_of(w) for w in ("claude", "codex", "gemini")}
+BIN["liner"] = "api"
+
+
+def _models(who):
+    return [(m, n) for m, n, _ in providers.models_for(who)]
+
+
+class _Models(dict):      # 예전 코드(MODELS[who])와 호환: 요금제에 맞는 목록을 그때그때 돌려준다
+    def __getitem__(self, who):
+        return _models(who)
+
+    def __iter__(self):
+        return iter(providers.ORDER)
+
+    def __contains__(self, who):
+        return who in providers.AI
+
+
+MODELS = _Models()
+EFFORTS = ["low", "medium", "high", "xhigh", "max", "ultra"]
+EFFORT_LABEL = {"auto": "자동", "low": "낮음", "medium": "중간", "high": "높음",
+                "xhigh": "매우 높음", "max": "최대", "ultra": "울트라"}
+def effort_levels(who, model=None):
+    model = model or model_of(who)
+    for m, _, lv in providers.models_for(who):
+        if m == model:
+            return [x for x in lv if x in EFFORTS or x == "none"] or ["medium"]
+    return ["low", "medium", "high"]
+
+
+def effort_choices():
+    """화면용: {who: {model: [(값, 이름), ...]}}"""
+    lab = dict(EFFORT_LABEL, none="끔")
+    return {w: {m: [("auto", lab["auto"])] + [(e, lab.get(e, e)) for e in lv] for m, _, lv in providers.models_for(w)}
+            for w in providers.ORDER}
+
+
+def model_of(who):
+    m = (settings().get("models") or {}).get(who) or ""
+    ms = _models(who)
+    if who == "gemini":   # 예전 설정(gemini-4-hydrogen-high)도 계열로 읽는다
+        m = next((f for f, _ in ms if m.startswith(f)), m)
+    return m if m in [x[0] for x in ms] else (ms[0][0] if ms else "")
+
+
+def effort_of(who, edit):
+    """설정한 사고 정도. '자동'이면 질문은 중간, 파일 작업은 높음. 모델이 지원하지 않으면 가장 가까운 단계로."""
+    e = (settings().get("effort") or {}).get(who)
+    lv = [x for x in effort_levels(who) if x in EFFORTS] or ["medium"]
+    if e not in lv:
+        want = e if e in EFFORTS else ("high" if edit else "medium")
+        e = min(lv, key=lambda x: abs(EFFORTS.index(x) - EFFORTS.index(want)))
+    return e
+
+
+def gemini_model(edit):
+    return f"{model_of('gemini')}-{effort_of('gemini', edit)}"
+
+
+NAMES = {"claude": "Claude", "codex": "ChatGPT", "gemini": "Gemini", "liner": "Liner"}
+STRENGTH = {
+    "claude": "깊은 추론, 글쓰기, 코드 수정·문서 파일(PPT/PDF/Word) 작업",
+    "codex": "최신 웹 검색, 코드 실행, 이미지 생성",
+    "gemini": "Google 검색 기반 최신 정보, 긴 자료 요약, 다양한 관점",
+    "liner": "출처가 달린 검색형 답변, 자료 조사",
+}
+
+
+def settings():
+    try:
+        return json.loads(SETTINGS.read_text(encoding="utf-8"))
+    except Exception:
+        return {}
+
+
+# ------------------------------------------------------------------ 인터넷 연결 감지
+_net = {"t": 0.0, "ok": False}
+
+
+def online(max_age=20):
+    """인터넷에 실제로 나갈 수 있는지 (20초 캐시). 와이파이만 잡히고 인터넷이 안 되는 경우도 걸러낸다."""
+    if (SETTINGS.parent / ".force_offline").exists():   # 설정의 '오프라인으로만 쓰기' (테스트에도 사용)
+        return False
+    if time.time() - _net["t"] < max_age:
+        return _net["ok"]
+    ok = False
+    for url in ("https://www.google.com/generate_204", "https://captive.apple.com/hotspot-detect.html", "https://1.1.1.1/"):
+        try:
+            with urllib.request.urlopen(urllib.request.Request(url, method="GET"), timeout=2.5 if max_age else 5) as r:
+                ok = r.status in (200, 204)
+                if ok:
+                    break
+        except Exception:
+            continue
+    _net.update(t=time.time(), ok=ok)
+    return ok
+
+
+# ------------------------------------------------------------------ 실시간 정보
+_cache = {}
+
+
+def _get_json(url, timeout=4):
+    req = urllib.request.Request(url, headers={"User-Agent": "Studio/1.0"})
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        return json.load(r)
+
+
+DEVICE_LOC = SETTINGS.parent / ".device_location.json"
+
+
+def device_location(max_age=12 * 3600):
+    try:
+        d = json.loads(DEVICE_LOC.read_text())
+        if time.time() - d.get("t", 0) < max_age and d.get("lat") is not None:
+            name = " ".join(x for x in (d.get("city"), d.get("district")) if x) or "현재 위치"
+            return {"city": name, "region": d.get("region", ""), "country": d.get("country", ""),
+                    "lat": d["lat"], "lon": d["lon"], "src": "기기 위치"}
+    except Exception:
+        pass
+    return None
+
+
+def location():
+    """위치. 설정에 도시를 적었으면 그걸, 없으면 맥의 위치 서비스, 그것도 없으면 IP 기준(부정확할 수 있음)."""
+    c = _cache.get("loc")
+    if c and time.time() - c[0] < 1800:
+        return c[1]
+    loc = None
+    city = settings().get("city")
+    try:
+        if city:
+            g = _get_json("https://geocoding-api.open-meteo.com/v1/search?count=1&language=ko&name=" + urllib.parse.quote(city))
+            r = (g.get("results") or [None])[0]
+            if r:
+                loc = {"city": r["name"], "region": r.get("admin1", ""), "country": r.get("country", ""),
+                       "lat": r["latitude"], "lon": r["longitude"], "src": "설정"}
+        if not loc:   # 맥의 위치 서비스(와이파이 기반, 동네 수준) — NEO 앱이 알려준 값
+            d = device_location()
+            if d:
+                loc = d
+        if not loc:
+            j = _get_json("https://ipapi.co/json/")
+            if j.get("latitude"):
+                loc = {"city": j.get("city", ""), "region": j.get("region", ""), "country": j.get("country_name", ""),
+                       "lat": j["latitude"], "lon": j["longitude"], "src": "IP 기준"}
+    except Exception:
+        loc = None
+    if loc:
+        _cache["loc"] = (time.time(), loc)
+    return loc
+
+
+WMO = {0: "맑음", 1: "대체로 맑음", 2: "구름 조금", 3: "흐림", 45: "안개", 48: "안개", 51: "약한 이슬비", 53: "이슬비",
+       55: "강한 이슬비", 61: "약한 비", 63: "비", 65: "강한 비", 66: "어는 비", 67: "어는 비", 71: "약한 눈", 73: "눈",
+       75: "강한 눈", 77: "싸락눈", 80: "소나기", 81: "소나기", 82: "강한 소나기", 85: "눈 소나기", 86: "눈 소나기",
+       95: "뇌우", 96: "우박 동반 뇌우", 99: "우박 동반 뇌우"}
+
+
+def weather(loc):
+    c = _cache.get("wx")
+    if c and time.time() - c[0] < 600:
+        return c[1]
+    try:
+        j = _get_json("https://api.open-meteo.com/v1/forecast?latitude=%s&longitude=%s&timezone=auto"
+                      "&current=temperature_2m,apparent_temperature,relative_humidity_2m,precipitation,weather_code,wind_speed_10m"
+                      "&daily=temperature_2m_max,temperature_2m_min,precipitation_probability_max,weather_code&forecast_days=3"
+                      % (loc["lat"], loc["lon"]))
+        cur, d = j["current"], j["daily"]
+        days = []
+        for i, lab in enumerate(["오늘", "내일", "모레"]):
+            days.append(f"{lab} {WMO.get(d['weather_code'][i], '')} {d['temperature_2m_min'][i]:.0f}~{d['temperature_2m_max'][i]:.0f}℃"
+                        f" 강수확률 {d['precipitation_probability_max'][i] or 0}%")
+        s = (f"지금 {WMO.get(cur['weather_code'], '')} {cur['temperature_2m']:.1f}℃(체감 {cur['apparent_temperature']:.0f}℃), "
+             f"습도 {cur['relative_humidity_2m']}%, 바람 {cur['wind_speed_10m']:.0f}km/h · " + " / ".join(days) + " (Open-Meteo)")
+    except Exception:
+        s = None
+    _cache["wx"] = (time.time(), s)
+    return s
+
+
+# ------------------------------------------------------------------ 네이버 지도
+_GEO = {}
+
+
+def naver_keys():
+    n = settings().get("naver_map") or {}
+    return (n.get("id") or "").strip(), (n.get("secret") or "").strip()
+
+
+def naver_geocode_loose(address):
+    """주소가 애매해도(괄호·'부근'·'인근' 등) 정리해서 찾고, 안 되면 뒤에서부터 줄여 가며 동네 수준이라도 찾는다.
+    → (lat, lon, 정확도: 'exact' | 'approx') 또는 None"""
+    a = re.sub(r"\(.*?\)|\[.*?\]", " ", str(address or ""))
+    a = re.sub(r"(부근|인근|근처|일대|주변|앞|맞은편|건너편)\b", " ", a)
+    a = re.sub(r"\s+", " ", a).strip(" ,·")
+    if not a:
+        return None
+    toks = a.split()
+    for n in range(len(toks), 1, -1):
+        c = naver_geocode(" ".join(toks[:n]))
+        if c:
+            return (c[0], c[1], "exact" if n == len(toks) else "approx")
+    return None
+
+
+def naver_geocode(query):
+    """주소 → (lat, lon). 네이버 클라우드 Maps Geocoding (Client ID·Secret 필요)."""
+    kid, sec = naver_keys()
+    if not (kid and sec and query):
+        return None
+    if query in _GEO:
+        return _GEO[query]
+    res = None
+    for host in ("https://maps.apigw.ntruss.com", "https://naveropenapi.apigw.ntruss.com"):
+        try:
+            req = urllib.request.Request(host + "/map-geocode/v2/geocode?query=" + urllib.parse.quote(query),
+                                         headers={"x-ncp-apigw-api-key-id": kid, "x-ncp-apigw-api-key": sec,
+                                                  "Accept": "application/json"})
+            j = json.loads(urllib.request.urlopen(req, timeout=6).read())
+            a = (j.get("addresses") or [None])[0]
+            if a:
+                res = (float(a["y"]), float(a["x"]))
+            break
+        except urllib.error.HTTPError as e:
+            if e.code in (401, 403):
+                res = None
+                continue
+            break
+        except Exception:
+            break
+    _GEO[query] = res
+    return res
+
+
+def _naver_hdr(kind="maps"):
+    if kind == "search":
+        n = settings().get("naver_search") or {}
+        kid, sec = (n.get("id") or "").strip(), (n.get("secret") or "").strip()
+        if kid and sec:
+            return {"x-ncp-apigw-api-key-id": kid, "x-ncp-apigw-api-key": sec}
+    kid, sec = naver_keys()
+    return {"x-ncp-apigw-api-key-id": kid, "x-ncp-apigw-api-key": sec} if kid and sec else None
+
+
+_LOCAL = {}
+
+
+def naver_local(query, n=5, sort="random"):
+    """네이버 지역 검색 (NAVER API HUB). → [{name, category, address, roadAddress, lat, lon, link}] / 키 없거나 실패면 []"""
+    h = _naver_hdr("search")
+    q = (query or "").strip()
+    if not h or not q:
+        return []
+    key = (q, n, sort)
+    if key in _LOCAL and time.time() - _LOCAL[key][0] < 1800:
+        return _LOCAL[key][1]
+    out = []
+    try:
+        u = "https://naverapihub.apigw.ntruss.com/search/v1/local?" + urllib.parse.urlencode({"query": q, "display": min(n, 5), "sort": sort})
+        j = json.loads(urllib.request.urlopen(urllib.request.Request(u, headers=h), timeout=8).read())
+        for it in j.get("items", []):
+            try:
+                x, y = float(it.get("mapx")), float(it.get("mapy"))
+                if abs(x) > 1000:
+                    x, y = x / 1e7, y / 1e7
+            except (TypeError, ValueError):
+                x = y = None
+            out.append({"name": re.sub(r"<[^>]+>", "", it.get("title", "")), "category": it.get("category", ""),
+                        "address": it.get("address", ""), "roadAddress": it.get("roadAddress", ""),
+                        "lat": y, "lon": x, "link": it.get("link", "")})
+    except Exception:
+        out = []
+    _LOCAL[key] = (time.time(), out)
+    return out
+
+
+def naver_route(start, goal, option="traoptimal"):
+    """자동차 길찾기 (Directions 5). start/goal = (lat, lon). → {distance_m, minutes, toll, taxi, fuel, path[[lat,lon]...]} / None"""
+    h = _naver_hdr()
+    if not h:
+        return None
+    try:
+        u = ("https://maps.apigw.ntruss.com/map-direction/v1/driving?start=%f,%f&goal=%f,%f&option=%s"
+             % (start[1], start[0], goal[1], goal[0], option))
+        j = json.loads(urllib.request.urlopen(urllib.request.Request(u, headers=h), timeout=10).read())
+        if j.get("code") != 0:
+            return {"error": j.get("message", "경로를 찾지 못했습니다")}
+        r = j["route"][option][0]
+        sm, path = r["summary"], r.get("path") or []
+        step = max(1, len(path) // 400)
+        return {"distance_m": sm.get("distance"), "minutes": round((sm.get("duration") or 0) / 60000),
+                "toll": sm.get("tollFare"), "taxi": sm.get("taxiFare"), "fuel": sm.get("fuelPrice"),
+                "path": [[p[1], p[0]] for p in path[::step]] + ([[path[-1][1], path[-1][0]]] if path else [])}
+    except Exception as e:
+        return {"error": str(e)[:200]}
+
+
+def naver_dir_link(a, b, mode="transit"):
+    """네이버 지도 웹 길찾기 링크 (a/b = {name, lat, lon}). mode: car·transit·bike·walk"""
+    pt = {"car": 0, "transit": 1, "bike": 2, "walk": 3}.get(mode, 1)
+    return ("https://map.naver.com/index.nhn?" + urllib.parse.urlencode({
+        "slng": a["lon"], "slat": a["lat"], "stext": a.get("name", "출발"),
+        "elng": b["lon"], "elat": b["lat"], "etext": b.get("name", "도착"), "menu": "route", "pathType": pt}))
+
+
+# ------------------------------------------------------------------ TMAP 대중교통 (SK Open API · 하루 사용량이 적어서 아껴 쓴다)
+TMAP_USE = SETTINGS.parent / ".tmap_usage.json"
+_TRANSIT = {}
+TRANSIT_WORDS = re.compile(r"대중교통|버스|지하철|전철|기차|광역|환승|타고\s*가|뭐\s*타")
+
+
+def tmap_conf():
+    t = settings().get("tmap") or {}
+    try:
+        daily = max(1, int(t.get("daily") or 10))
+    except (TypeError, ValueError):
+        daily = 10
+    return (t.get("key") or "").strip(), daily
+
+
+def tmap_used():
+    try:
+        u = json.loads(TMAP_USE.read_text())
+        return u["n"] if u.get("d") == time.strftime("%Y-%m-%d") else 0
+    except Exception:
+        return 0
+
+
+def _tmap_count():
+    n = tmap_used() + 1
+    TMAP_USE.write_text(json.dumps({"d": time.strftime("%Y-%m-%d"), "n": n}))
+    return n
+
+
+def _linestring(s):
+    pts = []
+    for pair in (s or "").split():
+        try:
+            x, y = pair.split(",")
+            pts.append([float(y), float(x)])
+        except ValueError:
+            pass
+    return pts
+
+
+def tmap_transit(start, goal):
+    """대중교통 길찾기. start/goal = (lat, lon). 30분 캐시 · 하루 한도를 넘기면 부르지 않는다.
+    → {"plans": [{minutes, walk_min, transfers, fare, distance_m, legs:[{mode, route, from, to, minutes, stops, color, path}]}]}
+      또는 {"error": ..., "limit": bool}"""
+    key, daily = tmap_conf()
+    if not key:
+        return {"error": "TMAP 키가 없습니다", "nokey": True}
+    ck = (round(start[0], 4), round(start[1], 4), round(goal[0], 4), round(goal[1], 4))
+    if ck in _TRANSIT and time.time() - _TRANSIT[ck][0] < 1800:
+        return dict(_TRANSIT[ck][1], cached=True)
+    if tmap_used() >= daily:
+        return {"error": f"오늘 TMAP 대중교통 사용량({daily}회)을 다 썼습니다", "limit": True}
+    body = {"startX": str(start[1]), "startY": str(start[0]), "endX": str(goal[1]), "endY": str(goal[0]),
+            "count": 3, "lang": 0, "format": "json"}
+    _tmap_count()
+    try:
+        req = urllib.request.Request("https://apis.openapi.sk.com/transit/routes", data=json.dumps(body).encode(), method="POST",
+                                     headers={"appKey": key, "Content-Type": "application/json", "Accept": "application/json"})
+        j = json.loads(urllib.request.urlopen(req, timeout=12).read())
+    except urllib.error.HTTPError as e:
+        msg = e.read()[:200].decode(errors="replace")
+        return {"error": f"TMAP 오류 {e.code}: {msg}", "limit": e.code == 429}
+    except Exception as e:
+        return {"error": f"TMAP 연결 실패: {e}"}
+    if j.get("result"):   # 결과 없음 (출발·도착이 너무 가까움 등)
+        return {"error": (j["result"].get("message") or "대중교통 경로가 없습니다")}
+    plans = []
+    for it in ((j.get("metaData") or {}).get("plan") or {}).get("itineraries", [])[:3]:
+        legs = []
+        for lg in it.get("legs", []):
+            mode = lg.get("mode", "")
+            path = _linestring((lg.get("passShape") or {}).get("linestring"))
+            if not path:
+                for st in lg.get("steps") or []:
+                    path += _linestring(st.get("linestring"))
+            if not path:
+                path = [[lg["start"]["lat"], lg["start"]["lon"]], [lg["end"]["lat"], lg["end"]["lon"]]]
+            psl = lg.get("passStopList") or {}
+            stops = len(psl.get("stationList") or psl.get("stations") or []) - 1
+            legs.append({"mode": mode, "route": lg.get("route", ""), "color": ("#" + lg["routeColor"]) if lg.get("routeColor") else "",
+                         "from": (lg.get("start") or {}).get("name", ""), "to": (lg.get("end") or {}).get("name", ""),
+                         "minutes": round((lg.get("sectionTime") or 0) / 60), "stops": max(stops, 0),
+                         "path": path[::max(1, len(path) // 200)] + path[-1:]})
+        plans.append({"minutes": round((it.get("totalTime") or 0) / 60), "walk_min": round((it.get("totalWalkTime") or 0) / 60),
+                      "transfers": it.get("transferCount", 0), "distance_m": it.get("totalDistance"),
+                      "fare": (((it.get("fare") or {}).get("regular") or {}).get("totalFare")), "legs": legs})
+    out = {"plans": plans} if plans else {"error": "대중교통 경로가 없습니다"}
+    if plans:
+        _TRANSIT[ck] = (time.time(), out)
+    return out
+
+
+MODE_KO = {"WALK": "도보", "BUS": "버스", "SUBWAY": "지하철", "EXPRESSBUS": "고속버스", "TRAIN": "기차", "AIRPLANE": "항공",
+           "FERRY": "배", "INTERCITYBUS": "시외버스"}
+
+
+def transit_text(r):
+    lines = []
+    for i, p in enumerate(r.get("plans", [])[:3], 1):
+        steps = []
+        for lg in p["legs"]:
+            m = MODE_KO.get(lg["mode"], lg["mode"])
+            if lg["mode"] == "WALK":
+                if lg["minutes"]:
+                    steps.append(f"도보 {lg['minutes']}분")
+            else:
+                steps.append(f"{m} {lg['route']} ({lg['from']} → {lg['to']}, {lg['stops']}정거장, {lg['minutes']}분)")
+        lines.append(f"{i}안: 총 {p['minutes']}분 · 환승 {p['transfers']}회 · 요금 {p['fare'] or '?'}원 · 도보 {p['walk_min']}분 — "
+                     + " → ".join(steps))
+    return "\n".join(lines)
+
+
+PLACE_WORDS = re.compile(r"맛집|식당|카페|술집|빵집|병원|약국|은행|주차|숙소|호텔|모텔|펜션|마트|편의점|미용실|헬스|가볼\s*만한|놀\s*곳|데이트|근처|주변|어디|주소|위치|가게|매장|지점|역\b")
+ROUTE_WORDS = re.compile(r"길\s*찾|가는\s*(길|법|방법)|어떻게\s*가|경로|얼마나\s*걸|몇\s*분|가려면|까지\s*(가|얼마)")
+_FILL = re.compile(r"(추천|알려|찾아|보여|검색|소개)\s*(해|좀)?\s*(줘|주세요|줄래|봐)?|좀|해줘|해\s*주세요|있어\??|있나\??|어디야|어디\s*있|어때|\?|!|\.|내\s*근처|우리\s*동네|여기|근처에?|주변에?|가까운|좋은|괜찮은|맛있는|\d+\s*(곳|개|군데)")
+
+
+def naver_context(text, loc):
+    """한국에서 장소·길찾기 질문이면 네이버 검색·길찾기 결과를 미리 찾아 AI에게 건넨다 (정확도 ↑)."""
+    t = text or ""
+    if not _naver_hdr() or not (PLACE_WORDS.search(t) or ROUTE_WORDS.search(t)):
+        return ""
+    if loc and loc.get("country") and loc["country"] not in ("대한민국", "South Korea", "Korea", "KR"):
+        return ""
+    lines = []
+    area = " ".join(x for x in ((loc or {}).get("city", "").split()[:2]) if x)
+    # 길찾기 문장에서 '버스로·지하철로·차로·걸어서' 같은 수단 말은 장소 이름에서 뺀다
+    tp = re.sub(r"\s*(대중교통|광역\s*버스|시내\s*버스|버스|지하철|전철|경전철|기차|KTX|SRT|택시|자동차|차|도보|자전거)\s*(으로|로|타고)?(?=\s|$|[?!.])", " ", t)
+    tp = re.sub(r"\s*걸어서", " ", tp)
+    tp = re.sub(r"\s+", " ", tp).strip()
+    m = re.search(r"(.+?)에서\s+(.+?)(까지|으로|로)(?=\s|$|[?!.])", tp)
+    dest_q = None
+    if ROUTE_WORDS.search(t):
+        mm = re.search(r"([\w가-힣·\s]+?)까지", tp) or re.search(r"([\w가-힣·\s]+?)(으로|로)\s*(가는|어떻게|가려면|얼마나|길)", tp)
+        dest_q = (m.group(2) if m else (mm.group(1) if mm else "")).strip()
+    # 1) 장소 검색
+    q = _FILL.sub(" ", t)
+    q = re.sub(r"\s+", " ", q).strip()
+    if PLACE_WORDS.search(t) and not dest_q and q:
+        near = bool(re.search(r"근처|주변|여기|우리\s*동네|가까운", t))
+        qq = (area + " " + q).strip() if near and area and area not in q else q
+        res = naver_local(qq, 5) or (naver_local(q, 5) if qq != q else [])
+        if res:
+            lines.append(f"[네이버 지역 검색 '{qq}' 결과 — 장소 이름·주소·좌표는 이것을 우선 사용한다]")
+            for r in res:
+                lines.append(f"- {r['name']} | {r['category']} | {r['roadAddress'] or r['address']} | lat {r['lat']}, lon {r['lon']}")
+    # 2) 길찾기
+    if dest_q:
+        def find(name):
+            hit = naver_local(name, 1) or naver_local((area + " " + name).strip(), 1)
+            if hit and hit[0]["lat"]:
+                return {"name": hit[0]["name"], "lat": hit[0]["lat"], "lon": hit[0]["lon"], "address": hit[0]["roadAddress"] or hit[0]["address"]}
+            g = naver_geocode_loose(name)
+            return {"name": name, "lat": g[0], "lon": g[1], "address": name} if g else None
+        goal = find(dest_q)
+        start = find(m.group(1).strip()) if m else ({"name": "현재 위치", "lat": loc["lat"], "lon": loc["lon"]} if loc else None)
+        if goal and start:
+            r = naver_route((start["lat"], start["lon"]), (goal["lat"], goal["lon"]))
+            lines.append(f"[네이버 길찾기 — 출발 {start['name']} ({start['lat']:.6f}, {start['lon']:.6f}) → 도착 {goal['name']} ({goal['lat']:.6f}, {goal['lon']:.6f}) {goal.get('address','')}]")
+            if r and not r.get("error"):
+                lines.append(f"자동차: {r['distance_m']/1000:.1f}km, 약 {r['minutes']}분, 통행료 {r['toll']}원, 택시비 약 {r['taxi']}원 (실시간 교통 반영)")
+            elif r:
+                lines.append("자동차 경로: " + r["error"])
+            transit = None
+            if TRANSIT_WORDS.search(t):
+                transit = tmap_transit((start["lat"], start["lon"]), (goal["lat"], goal["lon"]))
+            mode = ""
+            if transit and transit.get("plans"):
+                lines.append("[TMAP 대중교통 길찾기 — 실제 노선 데이터, 이것을 그대로 안내한다]\n" + transit_text(transit))
+                mode = ', "mode": "transit"'
+            else:
+                if transit and transit.get("error") and not transit.get("nokey"):
+                    lines.append("대중교통 검색: " + transit["error"])
+                lines.append("대중교통·도보 시간은 이 정보에 없으니 웹 검색으로 확인하거나 '네이버 지도에서 대중교통 길찾기'를 안내한다.")
+            lines.append('답변 끝 지도 블록에 "route" 를 넣는다: ```map\n{"places": [도착지 등], "route": {"from": {"name": "...", "lat": .., "lon": ..}, "to": {"name": "...", "lat": .., "lon": ..}' + mode + '}}\n```')
+    return "\n".join(lines)
+
+
+def realtime_context(is_online=True):
+    now = datetime.now()
+    wd = "월화수목금토일"[now.weekday()]
+    lines = [f"현재 시각: {now:%Y-%m-%d}({wd}) {now:%H:%M} ({time.strftime('%Z')})"]
+    if is_online:
+        loc = location()
+        if loc:
+            lines.append(f"사용자 위치(대략, {loc['src']}): {loc['city']} {loc['region']} {loc['country']} (위도 {loc['lat']:.2f}, 경도 {loc['lon']:.2f})")
+            wx = weather(loc)
+            if wx:
+                lines.append(f"현재 날씨: {wx}")
+        lines.append("인터넷 연결됨 — 최신 정보·뉴스·가격·일정은 반드시 웹 검색으로 확인하고 출처를 밝힌다.")
+    else:
+        loc = device_location(max_age=7 * 24 * 3600)
+        if loc:
+            lines.append(f"사용자 위치(마지막으로 확인한 {loc['src']}): {loc['city']} {loc['region']} {loc['country']}")
+        lines.append("오프라인 — 인터넷 검색 불가. 최신 정보는 모를 수 있다고 밝힌다.")
+    lines.append(MAP_RULE)
+    return "\n".join(lines)
+
+
+MAP_RULE = ("지도 링크 규칙: 장소·가게·길찾기·주변 추천처럼 지도가 도움이 되면 장소마다 지도 링크를 단다. "
+            "대한민국 안의 장소는 네이버 지도 [이름 · 네이버 지도](https://map.naver.com/p/search/검색어), "
+            "외국 장소는 구글 지도 [이름 · Google 지도](https://www.google.com/maps/search/?api=1&query=검색어). "
+            "검색어는 '도시 + 장소 이름'으로 쓰고 띄어쓰기는 %20으로 바꾼다. 구글 지도를 한국 장소에 쓰지 않는다.\n"
+            "장소를 하나 이상 추천·안내했다면 답변 맨 끝에 아래 형식의 지도 블록을 꼭 붙인다 (화면에 지도와 핀으로 그려진다):\n"
+            "```map\n"
+            '[{"name": "장소 이름", "address": "도로명 주소(확인한 것)", "country": "KR", "lat": 37.12, "lon": 127.12, "note": "한 줄 설명"}]\n'
+            "```\n"
+            "country 는 ISO 두 글자(한국 KR, 일본 JP 등). lat/lon 은 아는 만큼 소수 4자리, 모르면 빼도 된다. "
+            "address 에는 검색으로 확인한 도로명·지번 주소만 쓰고 괄호·'부근'·'미확인' 같은 말은 넣지 않는다 (불확실하면 note 에 쓴다). "
+            "정확한 주소를 모르면 '시 구 동' 까지만 쓴다. 길찾기 질문이면 지도 블록을 {\"places\": [...], \"route\": {\"from\": {...}, \"to\": {...}}} 형태로 쓴다.")
+
+
+# ------------------------------------------------------------------ 세 AI 실행
+def _env():
+    e = dict(os.environ)
+    for k in list(e):
+        if k.startswith(("ANTHROPIC_", "CLAUDE_CODE_SUBAGENT")) or k in ("CLAUDE_CONFIG_DIR", "OLLAMA_HOST"):
+            e.pop(k)
+    return osutil.env_path(e)
+
+
+COOL = {}   # 사용량 한도에 걸린 AI → 다시 시도할 시각
+
+
+def cooling(who):
+    return time.time() < COOL.get(who, 0)
+
+
+def classify_failure(who, msg):
+    """실패 이유를 사람이 읽을 말로. 사용량 한도면 15분 쉬게 한다."""
+    m = msg or ""
+    if re.search(r"429|rate.?limit|usage.?limit|quota|limit reached|too many requests|사용량|한도", m, re.I):
+        COOL[who] = time.time() + 900
+        return "사용량 한도"
+    if re.search(r"log ?in|auth|sign.?in|credential|unauthori|401|403", m, re.I):
+        return "로그인 문제"
+    if "시간이 초과" in m or "timed out" in m.lower():
+        return "시간 초과"
+    if "인터넷" in m:
+        return "인터넷 끊김"
+    return "응답 실패"
+
+
+def can_edit(who):
+    """파일을 직접 만들고 고칠 수 있는 AI (명령줄 도구). Liner는 대화·조사·검토만."""
+    return who in ("claude", "codex", "gemini")
+
+
+def available():
+    """사용자가 고른 AI 중 설치·로그인되어 지금 쓸 수 있는 것."""
+    ch = set(providers.chosen())
+    out = {}
+    for k in providers.ORDER:
+        out[k] = k in ch and providers.status(k, quick=True)["ready"] and not cooling(k)
+    return out
+
+
+DENY_BASH = "Bash(rm:*),Bash(sudo:*),Bash(git push:*),Bash(git reset:*),Bash(kill:*),Bash(pkill:*),Bash(shutdown:*),Bash(diskutil:*)"
+
+
+def _cmd(who, prompt, work, edit, images, outfile):
+    if who == "claude":
+        tools = "WebSearch,WebFetch,Read,Glob,Grep,Skill" + (",Edit,Write,Bash,NotebookEdit" if edit else "")
+        c = [BIN["claude"], "-p", prompt, "--output-format", "stream-json", "--verbose", "--include-partial-messages",
+             "--model", model_of("claude"), "--effort", effort_of("claude", edit),
+             "--allowedTools", tools, "--disallowedTools", DENY_BASH,
+             "--permission-mode", "acceptEdits" if edit else "default"]
+        if edit and settings().get("agent_browser"):
+            c.append("--chrome")      # Claude in Chrome 확장으로 브라우저를 직접 다룬다 (사용자가 설정에서 켠 경우)
+        return c, None
+    if who == "codex":
+        c = [BIN["codex"], "exec", "--skip-git-repo-check", "--json", "-C", str(work), "-c", 'web_search="live"',
+             "-m", model_of("codex"), "-c", 'model_reasoning_effort="%s"' % effort_of("codex", edit),
+             "-s", "workspace-write" if edit else "read-only", "-o", outfile]
+        for im in images or []:
+            c += ["-i", im]
+        return c + ["-"], prompt
+    if who == "gemini":
+        if providers.gemini_is_agy():
+            c = [BIN["gemini"], "-p", prompt, "--output-format", "stream-json", "--model", gemini_model(edit),
+                 "--disable-slash-commands"] + (["--mode", "accept-edits"] if edit else ["--sandbox"])
+        else:     # 공식 Gemini CLI (윈도우·맥 공통, npm @google/gemini-cli)
+            c = [BIN["gemini"], "-p", prompt, "--output-format", "stream-json", "-m", model_of("gemini")] + \
+                (["--approval-mode", "auto_edit"] if edit else [])
+        return c, None
+    raise ValueError(who)
+
+
+def run_agent(who, prompt, work, edit=False, images=None, on_event=None, timeout=600, stop=None, _retry=True):
+    """AI 하나를 실행하고 최종 답변 텍스트를 돌려준다. 요금제에서 막힌 모델이면 기억해 두고 다음 모델로 한 번 더 시도한다.
+    on_event(kind, data): 'text'(스트리밍 조각) · 'step'(검색·명령·파일 수정 등 진행 표시)."""
+    try:
+        return _run_agent(who, prompt, work, edit, images, on_event, timeout, stop)
+    except RuntimeError as e:
+        if _retry and providers.NOT_ALLOWED.search(str(e)):
+            bad = model_of(who)
+            providers.block_model(who, bad)
+            if model_of(who) and model_of(who) != bad:
+                (on_event or (lambda *a: None))("step", f"{bad} 모델은 이 요금제에서 쓸 수 없어 {model_of(who)}(으)로 바꿔 다시 시도합니다")
+                return run_agent(who, prompt, work, edit, images, on_event, timeout, stop, _retry=False)
+        raise
+
+
+def _run_agent(who, prompt, work, edit=False, images=None, on_event=None, timeout=600, stop=None):
+    if who == "liner":
+        return providers.liner_run(prompt, model_of("liner"), (settings().get("effort") or {}).get("liner", "medium"),
+                                   on_event=on_event, timeout=timeout, stop=stop)
+    BIN.update({w: providers.bin_of(w) for w in ("claude", "codex", "gemini")})
+    if not BIN.get(who):
+        raise RuntimeError(f"{NAMES[who]} 명령줄 도구가 설치되어 있지 않습니다")
+    on_event = on_event or (lambda *a: None)
+    outfile = str(Path(work) / f".studio_{who}_{os.getpid()}_{threading.get_ident()}.txt")
+    cmd, stdin = _cmd(who, prompt, work, edit, images, outfile)
+    extra = {"creationflags": 0x00000200 | 0x08000000} if osutil.WIN else {"start_new_session": True}
+    p = subprocess.Popen(cmd, cwd=str(work), env=_env(), stdin=subprocess.PIPE if stdin else subprocess.DEVNULL,
+                         stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, bufsize=1,
+                         encoding="utf-8", errors="replace", **extra)
+
+    def kill():
+        try:
+            if osutil.WIN:
+                subprocess.run(["taskkill", "/T", "/F", "/PID", str(p.pid)], capture_output=True)
+            else:
+                os.killpg(p.pid, 9)          # 하위 프로세스(검색·명령 실행)까지 함께 종료
+        except OSError:
+            pass
+    if stdin:
+        p.stdin.write(stdin)
+        p.stdin.close()
+    timer = threading.Timer(timeout, kill)
+    timer.start()
+    if stop:
+        def watch():
+            while p.poll() is None:
+                if stop.is_set():
+                    kill()
+                    return
+                time.sleep(0.4)
+        threading.Thread(target=watch, daemon=True).start()
+    final, texts, err, raw = None, [], [], []
+    threading.Thread(target=lambda: err.append(p.stderr.read()), daemon=True).start()
+    try:
+        for line in p.stdout:
+            if stop and stop.is_set():
+                kill()
+                break
+            line = line.strip()
+            raw.append(line[:300])
+            del raw[:-4]
+            if not line.startswith("{"):
+                continue
+            try:
+                e = json.loads(line)
+            except ValueError:
+                continue
+            final = _parse(who, e, texts, on_event, final)
+        p.wait()
+    finally:
+        timer.cancel()
+    if who == "codex" and os.path.exists(outfile):
+        try:
+            final = Path(outfile).read_text(encoding="utf-8").strip() or final
+        finally:
+            os.remove(outfile)
+    out = (final or "".join(texts)).strip()
+    if not out:
+        msg = ("".join(err) or "").strip()[-600:] or " | ".join(raw)[-600:]
+        try:
+            with open(SETTINGS.parent / "cloud_errors.log", "a", encoding="utf-8") as f:
+                f.write(f"{datetime.now():%F %T} {who} rc={p.returncode}\nERR: {''.join(err)[-2000:]}\nRAW: {raw}\n\n")
+        except OSError:
+            pass
+        if p.returncode and p.returncode < 0:
+            raise RuntimeError(f"{NAMES[who]} 응답 시간이 초과되었습니다")
+        raise RuntimeError(f"{NAMES[who]} 응답이 없습니다" + (f": {msg}" if msg else "") + _login_hint(who, msg))
+    return out
+
+
+def _login_hint(who, msg):
+    if re.search(r"log ?in|auth|sign|credential|unauthori", msg or "", re.I):
+        return {"claude": " — 설정 → AI 연결에서 Claude 로그인", "codex": " — 설정 → AI 연결에서 ChatGPT 로그인",
+                "gemini": " — 설정 → AI 연결에서 Gemini 로그인", "liner": " — 설정 → AI 연결에서 Liner API 키 확인"}.get(who, "")
+    return ""
+
+
+def _parse(who, e, texts, on_event, final):
+    t = e.get("type")
+    if who == "claude":
+        if t == "stream_event":
+            ev = e.get("event") or {}
+            d = ev.get("delta") or {}
+            if ev.get("type") == "content_block_delta" and d.get("type") == "text_delta":
+                texts.append(d.get("text", ""))
+                on_event("text", d.get("text", ""))
+        elif t == "assistant":
+            for b in (e.get("message") or {}).get("content", []):
+                if b.get("type") == "tool_use":
+                    on_event("step", _claude_step(b.get("name"), b.get("input") or {}))
+        elif t == "result":
+            return e.get("result") or final
+        return final
+    if who == "codex":
+        it = e.get("item") or {}
+        if t == "item.completed":
+            k = it.get("type")
+            if k == "agent_message":
+                texts.append((it.get("text") or "") + "\n\n")
+                on_event("text", (it.get("text") or "") + "\n\n")
+            elif k == "web_search":
+                on_event("step", f"웹 검색 · {str(it.get('query') or '')[:60]}")
+            elif k == "command_execution":
+                on_event("step", f"실행 · {str(it.get('command') or '')[:70]}")
+            elif k == "file_change":
+                on_event("step", "파일 수정 · " + ", ".join(Path(c.get('path', '')).name for c in it.get("changes", []))[:80])
+        return final
+    # 공식 Gemini CLI: {"type":"message","role":"assistant","content":"..","delta":true} / {"type":"tool_use",...} / {"type":"result"}
+    if t == "message" and e.get("role") == "assistant" and e.get("content"):
+        texts.append(e["content"])
+        on_event("text", e["content"])
+        return final
+    if t == "tool_use":
+        par = e.get("parameters") or {}
+        on_event("step", f"{e.get('tool_name', '도구')} · {str(par.get('query') or par.get('command') or par.get('file_path') or '')[:60]}")
+        return final
+    if t == "result":
+        return final
+    # gemini (agy): {"event":"step_update","step_update":{...}} / {"event":"result","result":{"response":...}}
+    if e.get("event") == "step_update":
+        u = e.get("step_update") or {}
+        if u.get("step_type") == "agent_response" and u.get("text_delta"):
+            texts.append(u["text_delta"])
+            on_event("text", u["text_delta"])
+        elif u.get("step_type") == "tool" and u.get("state") == "ACTIVE":
+            nm = u.get("tool_name") or ""
+            par = (u.get("tool_info") or {}).get("parameters") or {}
+            arg = par.get("Query") or par.get("query") or par.get("Url") or par.get("CommandLine") or Path(str(par.get("Path") or par.get("AbsolutePath") or "")).name
+            lab = {"search_web": "웹 검색", "read_url_content": "웹 페이지 읽기", "view_file": "읽음", "write_to_file": "저장",
+                   "replace_file_content": "수정", "multi_replace_file_content": "수정", "run_command": "실행",
+                   "generate_image": "이미지 생성", "list_dir": "폴더 확인", "grep_search": "검색"}.get(nm, nm)
+            on_event("step", f"{lab} · {str(arg)[:60]}" if arg else lab)
+    elif e.get("event") == "result":
+        r = (e.get("result") or {}).get("response")
+        if isinstance(r, str) and r.strip():
+            return r
+    return final
+
+
+def _claude_step(name, a):
+    f = Path(a.get("file_path") or a.get("path") or "").name
+    return {"WebSearch": f"웹 검색 · {a.get('query', '')[:60]}", "WebFetch": f"웹 페이지 읽기 · {a.get('url', '')[:60]}",
+            "Read": f"읽음 · {f}", "Edit": f"수정 · {f}", "Write": f"저장 · {f}", "Bash": f"실행 · {a.get('command', '')[:70]}",
+            "Glob": "파일 찾기", "Grep": f"검색 · {a.get('pattern', '')[:40]}", "Skill": f"스킬 · {a.get('skill', '')}"
+            }.get(name, name or "도구")

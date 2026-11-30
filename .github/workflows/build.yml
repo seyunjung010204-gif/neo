@@ -1,0 +1,82 @@
+# NEO 설치 파일 자동 빌드 — 윈도우(.exe 설치 파일)와 맥(.app zip)
+# v로 시작하는 태그를 올리면(예: v1.0.0) GitHub Release에 설치 파일이 자동으로 올라간다.
+name: build
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  PBS: "20241016"
+  PYV: "3.12.7"
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: 내장 파이썬 준비
+        shell: bash
+        run: |
+          curl -sSL -o py.tar.gz "https://github.com/astral-sh/python-build-standalone/releases/download/${PBS}/cpython-${PYV}+${PBS}-x86_64-pc-windows-msvc-install_only.tar.gz"
+          mkdir -p dist/NEO && tar -xzf py.tar.gz -C dist/NEO
+          dist/NEO/python/python.exe -m pip install --no-warn-script-location -r requirements.txt
+      - name: 앱 파일 복사 · 글꼴 · 아이콘
+        shell: bash
+        run: |
+          mkdir -p dist/NEO/app
+          cp -R *.py *.html *.js *.json toolkit skills_default dist/NEO/app/
+          mkdir -p dist/NEO/app/toolkit/fonts
+          for f in Regular Bold; do curl -sSL -o "dist/NEO/app/toolkit/fonts/NanumGothic-$f.ttf" "https://raw.githubusercontent.com/google/fonts/main/ofl/nanumgothic/NanumGothic-$f.ttf"; done
+          python -m pip install pillow
+          python app/make_icon.py icon.png
+          python -c "from PIL import Image; Image.open('icon.png').save('dist/NEO/NEO.ico', sizes=[(16,16),(32,32),(48,48),(64,64),(128,128),(256,256)])"
+      - name: 설치 파일 만들기 (Inno Setup)
+        shell: pwsh
+        run: |
+          $ver = if ($env:GITHUB_REF_NAME -like 'v*') { $env:GITHUB_REF_NAME.TrimStart('v') } else { '0.0.0' }
+          & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" "/DMyVersion=$ver" installer.iss
+      - uses: actions/upload-artifact@v4
+        with: { name: NEO-Windows, path: Output/NEO-Setup.exe }
+      - if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with: { files: Output/NEO-Setup.exe }
+
+  mac:
+    strategy:
+      matrix:
+        include:
+          - { runner: macos-14, arch: aarch64, label: AppleSilicon }
+          - { runner: macos-13, arch: x86_64, label: Intel }
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: 앱 만들기
+        run: |
+          set -e
+          B=build/NEO.app/Contents
+          mkdir -p $B/MacOS $B/Resources/neo
+          swiftc -O app/main.swift -o $B/MacOS/NEO -framework Cocoa -framework WebKit -framework CoreLocation
+          curl -sSL -o py.tar.gz "https://github.com/astral-sh/python-build-standalone/releases/download/${PBS}/cpython-${PYV}+${PBS}-${{ matrix.arch }}-apple-darwin-install_only.tar.gz"
+          tar -xzf py.tar.gz -C $B/Resources
+          $B/Resources/python/bin/python3 -m pip install -r requirements.txt
+          cp -R *.py *.html *.js *.json toolkit skills_default $B/Resources/neo/
+          mkdir -p $B/Resources/neo/toolkit/fonts
+          for f in Regular Bold; do curl -sSL -o "$B/Resources/neo/toolkit/fonts/NanumGothic-$f.ttf" "https://raw.githubusercontent.com/google/fonts/main/ofl/nanumgothic/NanumGothic-$f.ttf"; done
+          python3 -m pip install pillow
+          python3 app/make_icon.py icon_1024.png
+          mkdir icon.iconset
+          for s in 16 32 128 256 512; do sips -z $s $s icon_1024.png --out icon.iconset/icon_${s}x${s}.png; d=$((s*2)); sips -z $d $d icon_1024.png --out icon.iconset/icon_${s}x${s}@2x.png; done
+          iconutil -c icns icon.iconset -o $B/Resources/AppIcon.icns
+          VER="${GITHUB_REF_NAME#v}"; [[ "$GITHUB_REF_NAME" == v* ]] || VER=0.0.0
+          sed "s/__VERSION__/$VER/" app/Info.plist > $B/Info.plist
+          codesign --force --deep -s - build/NEO.app
+          ditto -c -k --keepParent build/NEO.app NEO-mac-${{ matrix.label }}.zip
+      - uses: actions/upload-artifact@v4
+        with: { name: NEO-mac-${{ matrix.label }}, path: NEO-mac-${{ matrix.label }}.zip }
+      - if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with: { files: NEO-mac-${{ matrix.label }}.zip }
