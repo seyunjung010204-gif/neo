@@ -1,1 +1,1 @@
-{"version": "1.0.5", "date": "2026-11-30", "notes": ["새 기능: ▶ 앱 실행 — 만든 웹앱(Vite·Next·Flask·Streamlit·웹페이지)을 NEO 안에서 바로 띄워 봐요", "새 기능: 🗄 DB 연결 — SQLite(설정 없이) 또는 Supabase를 연결하면 AI가 표를 직접 만들어요", "개선: Vercel 공개 때 Vite·Next 앱도 빌드해서 올려요", "고침: 로그인 화면 구슬 뒤 네모 테두리를 없앴어요"]}
+{"version": "1.0.6", "date": "2026-11-30", "notes": ["새 기능: 라이너 계정으로 로그인 — API 키 없이도 Claude·GPT가 라이너 논문 검색으로 실제 논문을 찾아 인용해요", "개선: Liner API 키는 이제 선택이에요 (넣으면 Liner가 따로 답변도 해요)"]}

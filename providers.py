@@ -3,7 +3,7 @@
 친구마다 자기 계정으로 로그인한다. NEO는 계정 비밀번호나 토큰을 보거나 저장하지 않고,
 각 회사의 공식 도구가 띄우는 로그인 창(브라우저)을 열어 줄 뿐이다.
 """
-import base64, json, os, re, subprocess, sys, threading, time, urllib.error, urllib.request
+import base64, json, os, re, shlex, subprocess, sys, threading, time, urllib.error, urllib.request
 from pathlib import Path
 
 import osutil
@@ -104,7 +104,8 @@ def status(who, quick=False, fresh=False):
     s = {"installed": False, "logged_in": False, "plan": "", "note": ""}
     if who == "liner":
         key = ((settings().get("liner") or {}).get("key") or "").strip()
-        s.update(installed=True, logged_in=bool(key), plan="api" if key else "")
+        lg = liner_login_status(fresh)
+        s.update(installed=True, logged_in=bool(key), plan="api" if key else "", login=lg, login_any=any(lg.values()))
     else:
         b = bin_of(who)
         s["installed"] = bool(b)
@@ -282,6 +283,55 @@ def login_cmd(who):
     if who == "gemini":
         return q   # 처음 실행하면 Google 로그인 창이 열린다. 로그인 후 창을 닫으면 된다.
     return None
+
+
+# ------------------------------------------------------------------ Liner 계정 로그인 (Liner Scholar MCP, OAuth)
+# 라이너 계정으로 로그인하면 Claude·GPT가 라이너 논문 검색(search_papers·fetch_paper 등)을 도구로 쓴다.
+# 비용은 API 충전금이 아니라 본인 라이너 계정(요금제)으로 처리된다.
+LINER_MCP = "https://api.liner.com/v1/mcp"
+_LL = {"t": 0, "v": {"claude": False, "codex": False}}
+
+
+def liner_login_status(fresh=False):
+    if not fresh and time.time() - _LL["t"] < 300:
+        return _LL["v"]
+    v = {"claude": False, "codex": False}
+    cb = bin_of("claude")
+    if cb:
+        rc, out = _run([cb, "mcp", "get", "liner"], timeout=40)
+        v["claude"] = rc == 0 and LINER_MCP in out and "connected" in out.lower() and "needs auth" not in out.lower()
+    xb = bin_of("codex")
+    if xb:
+        rc, out = _run([xb, "mcp", "list"], timeout=40)
+        for line in out.splitlines():
+            if line.split()[:1] == ["liner"]:
+                low = line.lower()
+                v["codex"] = LINER_MCP in line and "not logged in" not in low and "oauth" in low
+    _LL.update(t=time.time(), v=v)
+    return v
+
+
+def liner_login(who):
+    """터미널에서 라이너 서버를 등록하고 라이너 공식 로그인 창(브라우저)을 연다."""
+    q = (lambda x: '& "' + x + '"') if WIN else shlex.quote
+    if who == "codex":
+        b = bin_of("codex")
+        if not b:
+            return {"error": "ChatGPT(Codex)가 설치돼 있지 않아요"}
+        cmd = f"{q(b)} mcp add liner --url {LINER_MCP}; {q(b)} mcp login liner"
+    elif who == "claude":
+        b = bin_of("claude")
+        if not b:
+            return {"error": "Claude Code가 설치돼 있지 않아요"}
+        msg = "이제 열리는 Claude 창에서 /mcp 를 입력 → liner 선택 → Authenticate 를 누르고, 브라우저에서 라이너에 로그인하세요. 끝나면 /exit"
+        cmd = (f"{q(b)} mcp add --transport http -s user liner {LINER_MCP}; "
+               + (f"Write-Host '{msg}'; " if WIN else f"echo {q(msg)}; ") + f"{q(b)}")
+    else:
+        return {"error": "Claude 또는 ChatGPT로만 로그인할 수 있어요"}
+    _LL["t"] = 0
+    _ST.pop("liner", None)
+    open_terminal(cmd, "Liner 로그인")
+    return {"ok": True}
 
 
 def open_terminal(command, title="NEO"):

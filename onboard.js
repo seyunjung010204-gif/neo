@@ -147,20 +147,21 @@ async function wizard(step, st, opts){
     const rows=[...W.sel].map(id=>{ const a=st.catalog.find(x=>x.id===id); const s=st.status[id]||{};
       const models=(st.models[id]||[]).map(m=>m.name).slice(0,4).join(' · ');
       let act='';
-      if(a.kind==='api') act=`<div class="g-key"><input type="password" placeholder="${s.logged_in?'저장됨 (바꾸려면 입력)':'platform.liner.com 에서 만든 API 키'}" data-key="${id}" autocomplete="off"><button class="g-btn sm" data-save="${id}">저장</button></div>`;
+      if(a.kind==='api') act=`<div class="g-lact"><div class="g-lnr">${['claude','codex'].filter(w=>(st.status[w]||{}).installed).map(w=>`<button class="g-btn sm ${(s.login||{})[w]?'':'pri'}" data-llogin="${w}">${(s.login||{})[w]?'✓ ':''}${w==='claude'?'Claude':'GPT'}로 라이너 로그인</button>`).join('')}</div><div class="g-key"><input type="password" placeholder="${s.logged_in?'저장됨 (바꾸려면 입력)':'platform.liner.com 에서 만든 API 키'}" data-key="${id}" autocomplete="off"><button class="g-btn sm" data-save="${id}">저장</button></div><small>API 키는 선택 · 넣으면 Liner가 따로 답변도 해요</small></div>`;
       else if(!s.installed) act=`<button class="g-btn sm" data-install="${id}">설치하기</button>`;
       else if(!s.logged_in) act=`<button class="g-btn sm pri" data-login="${id}">내 계정으로 로그인</button>`;
       else act=`<button class="g-btn sm" data-login="${id}">다른 계정으로</button>`;
       return `<div class="g-conn"><i style="background:${COLORS[id]}">${ICON[id]}</i><div class="g-cm"><b>${esc(a.name)}</b>
-        <span class="${s.ready?'ok':''}">${s.ready?'연결됨 · '+esc(s.plan_label)+(s.plan==='google'?'':' 요금제'):s.installed||a.kind==='api'?'아직 연결 안 됨':'설치 필요'}</span>
+        <span class="${s.ready||s.login_any?'ok':''}">${a.kind==='api'?(s.login_any?'라이너 계정 로그인됨 · Claude·GPT가 라이너 논문 검색을 써요'+(s.ready?' · API 키도 있음':''):s.ready?'API 키로 연결됨':'라이너 계정으로 로그인하거나 API 키를 넣어 주세요'):s.ready?'연결됨 · '+esc(s.plan_label)+(s.plan==='google'?'':' 요금제'):s.installed?'아직 연결 안 됨':'설치 필요'}</span>
         ${s.note?`<p class="warn">${esc(s.note)}</p>`:''}${s.ready&&models?`<p>쓸 수 있는 모델: ${esc(models)}</p>`:''}</div>${act}</div>`; }).join('');
     c=card(`${dots}<h2>각 AI에 본인 계정으로 로그인해 주세요</h2>
       <p class="g-sub">버튼을 누르면 각 회사의 공식 로그인 창이 열려요. NEO는 비밀번호를 보거나 저장하지 않아요. 로그인을 마치면 이 화면이 저절로 바뀌어요.</p>
       <div class="g-conns">${rows||'<p class="g-sub">고른 온라인 AI가 없어요.</p>'}</div>
       <p class="g-hint">무료 요금제도 쓸 수 있어요 — 그 요금제에서 허용하는 모델과 사고 수준만 보여 드려요. (Claude는 무료 요금제에서 Claude Code를 쓸 수 없어서 Pro 이상이 필요해요)</p>
-      ${nav(true,true, [...W.sel].every(id=>(st.status[id]||{}).ready)?'다음':'나중에 하고 다음')}`);
+      ${nav(true,true, [...W.sel].every(id=>(st.status[id]||{}).ready||(st.status[id]||{}).login_any)?'다음':'나중에 하고 다음')}`);
     c.querySelectorAll('[data-login]').forEach(b=>b.onclick=async()=>{ const r=await P('/api/ai/login',{who:b.dataset.login}); if(r.error) toast2(r.error); else toast2('터미널 창에서 로그인을 진행해 주세요'); poll(); });
     c.querySelectorAll('[data-install]').forEach(b=>b.onclick=async()=>{ const r=await P('/api/ai/install',{who:b.dataset.install}); toast2(r.error||'터미널 창에서 설치가 진행돼요. 끝나면 로그인 버튼이 나타나요'); poll(); });
+    c.querySelectorAll('[data-llogin]').forEach(b=>b.onclick=async()=>{ const r=await P('/api/ai/liner-login',{who:b.dataset.llogin}); if(r.error) toast2(r.error); else toast2('터미널 안내대로 진행하면 브라우저에서 라이너 로그인 창이 열려요'); poll(); });
     c.querySelectorAll('[data-save]').forEach(b=>b.onclick=async()=>{ const inp=c.querySelector(`[data-key=${b.dataset.save}]`); await P('/api/ai/liner',{key:inp.value}); toast2('Liner API 키를 저장했어요'); wizard(2,await J('/api/ai/status?fresh=1'),opts); });
     c.querySelector('[data-nav=back]').onclick=()=>wizard(1,null,opts);
     c.querySelector('[data-nav=next]').onclick=()=>{ stopPoll(); wizard(3,null,opts); };

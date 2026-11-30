@@ -1357,6 +1357,9 @@ class CloudRun:
         strict = fact_check_on()
         if strict:
             ctx += "\n\n" + FACT_RULES
+        if cloud.liner_on("claude") or cloud.liner_on("codex"):
+            ctx += ("\n\n[라이너] 논문·학술 근거가 필요하면 liner 도구(search_papers·fetch_paper·get_paper_citations)로 실제 논문을 찾아 "
+                    "제목·저자·연도·링크를 그대로 인용한다. 찾지 못한 논문은 지어내지 않는다.")
         dbn = appdb.prompt_note(self.work)
         if dbn:
             ctx += "\n\n" + dbn
@@ -2040,6 +2043,8 @@ class H(BaseHTTPRequestHandler):
                 return self.send_json({"ok": True, "ais": ais})
             if act in ("login", "install") and who in providers.AI:
                 return self.send_json(getattr(providers, act)(who))
+            if act == "liner-login":
+                return self.send_json(providers.liner_login(b.get("who")))
             if act == "liner":
                 st = cloud.settings()
                 st["liner"] = {"key": str(b.get("key") or "").strip()}

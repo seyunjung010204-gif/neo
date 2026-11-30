@@ -615,6 +615,20 @@ def mcp_servers(work):
     return out
 
 
+LINER_TOOLS = ["search_papers", "search_paper_sections", "fetch_paper", "get_paper_citations"]   # 읽기 전용만
+
+
+def liner_on(who):
+    """이 AI(claude/codex)가 라이너 계정으로 로그인돼 있으면 라이너 논문 검색 도구를 준다. 확인은 기다리지 않는다."""
+    ll = providers._LL
+    if not ll["t"]:
+        threading.Thread(target=providers.liner_login_status, daemon=True).start()
+        return False
+    if time.time() - ll["t"] > 600:
+        threading.Thread(target=providers.liner_login_status, kwargs={"fresh": True}, daemon=True).start()
+    return bool(ll["v"].get(who))
+
+
 def _cmd(who, prompt, work, edit, images, outfile):
     if who == "claude":
         tools = "WebSearch,WebFetch,Read,Glob,Grep,Skill" + (",Edit,Write,Bash,NotebookEdit" if edit else "")
@@ -623,6 +637,8 @@ def _cmd(who, prompt, work, edit, images, outfile):
              "--allowedTools", tools, "--disallowedTools", DENY_BASH,
              "--permission-mode", "acceptEdits" if edit else "default"]
         ms = mcp_servers(work)          # NEO 브라우저·DB 도구 (GPT와 같은 도구)
+        if liner_on("claude"):
+            c[c.index("--allowedTools") + 1] += "".join(f",mcp__liner__{t}" for t in LINER_TOOLS)
         if ms:
             c[c.index("--allowedTools") + 1] += "".join(f",mcp__{n}" for n in ms)
             c += ["--mcp-config", json.dumps({"mcpServers": ms})]
@@ -638,6 +654,9 @@ def _cmd(who, prompt, work, edit, images, outfile):
                   "-c", f"mcp_servers.{n}.tool_timeout_sec=120",
                   # NEO 도구만 미리 허용 (도구 자체가 결제·전송·계정 변경·DB 삭제를 막는다)
                   "-c", f'mcp_servers.{n}.default_tools_approval_mode="approve"']
+        if liner_on("codex"):      # 사용자가 등록·로그인한 라이너 서버: 읽기 전용 검색 도구만
+            c += ["-c", "mcp_servers.liner.enabled_tools=" + json.dumps(LINER_TOOLS),
+                  "-c", 'mcp_servers.liner.default_tools_approval_mode="approve"']
         for im in images or []:
             c += ["-i", im]
         return c + ["-"], prompt
@@ -824,6 +843,8 @@ def browser_step(tool, a):
             "browser_type": f"브라우저 · 입력 {str(a.get('text', ''))[:40]}", "browser_press": f"브라우저 · {a.get('key', '')} 키",
             "browser_scroll": "브라우저 · 스크롤", "browser_back": "브라우저 · 뒤로", "browser_snapshot": "브라우저 · 화면 읽기",
             "browser_screenshot": "브라우저 · 화면 저장", "db_info": "DB · 표 확인",
+            "search_papers": f"라이너 · 논문 검색 {str(a.get('query', ''))[:50]}", "search_paper_sections": "라이너 · 논문 본문 검색",
+            "fetch_paper": "라이너 · 논문 읽기", "get_paper_citations": "라이너 · 인용 확인",
             "db_sql": f"DB · {str(a.get('query', '')).strip().splitlines()[0][:60] if a.get('query') else 'SQL'}"}.get(tool, f"도구 · {tool}")
 
 
