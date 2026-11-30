@@ -211,6 +211,83 @@ def weather(loc, wait=False):
     return s
 
 
+def _wx_kind(code):
+    if code in (0, 1):
+        return "clear"
+    if code in (2, 3):
+        return "cloud"
+    if code in (45, 48):
+        return "fog"
+    if code in (71, 73, 75, 77, 85, 86):
+        return "snow"
+    if code in (95, 96, 99):
+        return "storm"
+    if code >= 51:
+        return "rain"
+    return "cloud"
+
+
+def weather_card(wait=False):
+    """홈 화면용 오늘 날씨 (기온·하늘·비/눈·바람 + 예보로 본 주의 신호). 기다리지 않는다."""
+    c = _cache.get("wxc")
+    if c and time.time() - c[0] < 900:
+        return c[1]
+    if not wait:
+        if not _cache.get("wxc_busy"):
+            _cache["wxc_busy"] = True
+            threading.Thread(target=lambda: (weather_card(True), _cache.pop("wxc_busy", None)), daemon=True).start()
+        return c[1] if c else None
+    out = None
+    try:
+        loc = location()
+        if loc:
+            j = _get_json("https://api.open-meteo.com/v1/forecast?latitude=%s&longitude=%s&timezone=auto&wind_speed_unit=ms"
+                          "&current=temperature_2m,apparent_temperature,weather_code,wind_speed_10m,is_day"
+                          "&daily=weather_code,temperature_2m_max,temperature_2m_min,apparent_temperature_max,precipitation_sum,"
+                          "snowfall_sum,precipitation_probability_max,wind_speed_10m_max,wind_gusts_10m_max&forecast_days=1"
+                          % (loc["lat"], loc["lon"]))
+            cur, d = j["current"], {k: (v[0] if isinstance(v, list) else v) for k, v in j["daily"].items()}
+            code = d.get("weather_code") if d.get("weather_code") is not None else cur["weather_code"]
+            rain, snow = d.get("precipitation_sum") or 0, d.get("snowfall_sum") or 0
+            wind, gust = d.get("wind_speed_10m_max") or 0, d.get("wind_gusts_10m_max") or 0
+            feel_max, tmin = d.get("apparent_temperature_max") or -99, d.get("temperature_2m_min") or 99
+            alerts = []          # 기상청 특보 기준을 예보값에 대어 본 '주의 신호' (공식 특보 아님)
+            if gust >= 25 or wind >= 21:
+                alerts.append({"k": "typhoon", "t": "태풍급 강풍", "lv": 2})
+            elif wind >= 14 or gust >= 20:
+                alerts.append({"k": "wind", "t": "강풍", "lv": 1})
+            elif wind >= 9 or gust >= 14:
+                alerts.append({"k": "wind", "t": "바람 강함", "lv": 0})
+            if snow >= 20:
+                alerts.append({"k": "snow", "t": "폭설", "lv": 2})
+            elif snow >= 5:
+                alerts.append({"k": "snow", "t": "많은 눈", "lv": 1})
+            elif snow > 0:
+                alerts.append({"k": "snow", "t": "눈", "lv": 0})
+            if rain - snow * 0.7 >= 80:
+                alerts.append({"k": "rain", "t": "호우", "lv": 2})
+            elif rain - snow * 0.7 >= 30:
+                alerts.append({"k": "rain", "t": "많은 비", "lv": 1})
+            if feel_max >= 35:
+                alerts.append({"k": "heat", "t": "폭염", "lv": 2})
+            elif feel_max >= 33:
+                alerts.append({"k": "heat", "t": "더위 주의", "lv": 1})
+            if tmin <= -15:
+                alerts.append({"k": "cold", "t": "한파", "lv": 2})
+            elif tmin <= -12:
+                alerts.append({"k": "cold", "t": "추위 주의", "lv": 1})
+            out = {"place": loc.get("city") or loc.get("region") or "", "src": loc.get("src", ""),
+                   "temp": round(cur["temperature_2m"]), "feel": round(cur["apparent_temperature"]),
+                   "label": WMO.get(code, ""), "kind": _wx_kind(code), "day": bool(cur.get("is_day", 1)),
+                   "min": round(d.get("temperature_2m_min") or 0), "max": round(d.get("temperature_2m_max") or 0),
+                   "pop": d.get("precipitation_probability_max") or 0, "rain": round(rain, 1), "snow": round(snow, 1),
+                   "wind": round(wind, 1), "gust": round(gust, 1), "alerts": alerts, "t": int(time.time())}
+    except Exception:
+        out = None
+    _cache["wxc"] = (time.time(), out)
+    return out
+
+
 # ------------------------------------------------------------------ 네이버 지도
 _GEO = {}
 

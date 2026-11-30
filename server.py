@@ -1645,6 +1645,15 @@ class H(BaseHTTPRequestHandler):
                 return self.send_json({"state": "idle", "runnable": False, "db": None, "folder": False})
             return self.send_json({**devserver.status(w), "db": appdb.conf(w), "folder": True,
                                    "supabase_set": bool(appdb.token())})
+        if p == "/api/weather":
+            w = cloud.weather_card()
+            if w is None and "wxc" not in cloud._cache:
+                for _ in range(16):          # 처음 한 번은 최대 4초 기다린다
+                    time.sleep(0.25)
+                    w = cloud.weather_card()
+                    if w is not None:
+                        break
+            return self.send_json({"ok": bool(w), "wx": w})
         if p == "/api/ai/news":
             try:
                 news = providers.check_new_models()

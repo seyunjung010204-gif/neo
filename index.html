@@ -462,6 +462,14 @@ pre.diff .dc{color:#7a6ff0}pre.diff .dh{color:var(--text2,#888)}pre.diff .df{fon
 .db-cur{display:flex;gap:12px;align-items:center;padding:12px;border-radius:12px;background:var(--fill2)}
 .db-row{display:flex;justify-content:flex-end}
 .cpsheet .g-btn{height:36px;border-radius:10px;padding:0 18px;font-size:14px;font-weight:600;background:var(--accent,#0a84ff);color:#fff;border:0;cursor:pointer}.cpsheet .g-btn.ghost{background:var(--fill2);color:var(--text)}
+.dayrow{display:flex;align-items:center;gap:16px;flex-wrap:wrap}
+.wxc{display:flex;align-items:center;gap:10px;padding:8px 14px 8px 10px;border-radius:16px;border:.5px solid var(--line,rgba(127,127,127,.2));background:var(--fill2,rgba(127,127,127,.08));color:var(--text);cursor:pointer;font:inherit;text-align:left;backdrop-filter:blur(12px);transition:transform .15s}
+.wxc:hover{transform:translateY(-1px)}.wxc[hidden]{display:none}
+.wx-ic{width:34px;height:34px;flex:none}
+.wx-t{display:flex;align-items:baseline;gap:6px}.wx-t b{font:700 20px/1 -apple-system,"SF Pro Display",sans-serif}.wx-t span{font-size:13px;color:var(--sub)}
+.wx-s{font-size:11.5px;color:var(--sub);margin-top:3px;white-space:nowrap}
+.wx-al{display:flex;flex-direction:column;gap:3px}.wx-al span{font-size:11px;font-weight:600;padding:2px 7px;border-radius:8px;white-space:nowrap}
+.wx-al .lv0{background:rgba(127,127,127,.15);color:var(--sub)}.wx-al .lv1{background:rgba(255,159,10,.18);color:#E08600}.wx-al .lv2{background:rgba(255,69,58,.18);color:#FF453A}
 </style>
 </head>
 <body>
@@ -839,6 +847,30 @@ function drawFiles(){ const box=composer.querySelector('.files'); box.innerHTML=
     s.querySelector('.fn').textContent=f.name; s.querySelector('b').onclick=()=>{pending.splice(i,1);drawFiles()}; box.appendChild(s); });
   refreshSend(); }
 
+/* ---------------- 오늘의 날씨 (홈) ---------------- */
+let WX=null;
+const WXI={
+  sun:'<circle cx="12" cy="12" r="4.2" fill="#FFC53D"/><g stroke="#FFC53D" stroke-width="1.8" stroke-linecap="round"><path d="M12 2.5v2.2M12 19.3v2.2M2.5 12h2.2M19.3 12h2.2M5.3 5.3l1.6 1.6M17.1 17.1l1.6 1.6M5.3 18.7l1.6-1.6M17.1 6.9l1.6-1.6"/></g>',
+  moon:'<path d="M15.5 3.5a8.5 8.5 0 1 0 5 13.6A7 7 0 0 1 15.5 3.5z" fill="#C9CCF5"/>',
+  cloud:'<path d="M7 18.5h10a4 4 0 0 0 .4-8 5.5 5.5 0 0 0-10.6 1.4A3.3 3.3 0 0 0 7 18.5z" fill="#B8C2D1"/>',
+  rain:'<path d="M7 14.5h10a4 4 0 0 0 .4-8 5.5 5.5 0 0 0-10.6 1.4A3.3 3.3 0 0 0 7 14.5z" fill="#9AA7BA"/><g stroke="#4C9BFF" stroke-width="1.8" stroke-linecap="round"><path d="M8.5 17l-1 3M12.5 17l-1 3M16.5 17l-1 3"/></g>',
+  snow:'<path d="M7 14.5h10a4 4 0 0 0 .4-8 5.5 5.5 0 0 0-10.6 1.4A3.3 3.3 0 0 0 7 14.5z" fill="#B8C2D1"/><g fill="#DDEBFF"><circle cx="8.5" cy="18.5" r="1.3"/><circle cx="12.5" cy="20" r="1.3"/><circle cx="16.5" cy="18.5" r="1.3"/></g>',
+  storm:'<path d="M7 14.5h10a4 4 0 0 0 .4-8 5.5 5.5 0 0 0-10.6 1.4A3.3 3.3 0 0 0 7 14.5z" fill="#7F8BA0"/><path d="M12.5 13.5l-2.5 4.2h2.4l-1.4 4 4-5.6h-2.5l1.4-2.6z" fill="#FFC53D"/>',
+  fog:'<g stroke="#B8C2D1" stroke-width="2" stroke-linecap="round"><path d="M4 9h16M6 13h12M4 17h16"/></g>'};
+const WXA={typhoon:'🌀',wind:'💨',snow:'❄',rain:'☔',heat:'🔥',cold:'🥶'};
+async function drawWeather(){ const el=$('#wxCard'); if(!el) return;
+  if(!WX||Date.now()-WX.at>10*60e3){ try{ const r=await (await api('/api/weather')).json(); WX={at:Date.now(),wx:r.wx}; }catch(e){ return; } }
+  const w=WX.wx, el2=$('#wxCard'); if(!w||!el2) return;
+  const k=w.kind==='clear'?(w.day?'sun':'moon'):w.kind;
+  const wet=w.snow>0?`눈 ${w.snow}cm`:w.rain>0?`비 ${w.rain}mm`:`강수 ${w.pop}%`;
+  el2.innerHTML=`<svg viewBox="0 0 24 24" class="wx-ic">${WXI[k]||WXI.cloud}</svg>
+    <div class="wx-m"><div class="wx-t"><b>${w.temp}°</b><span>${esc(w.label)}</span></div>
+    <div class="wx-s">${w.min}° / ${w.max}° · ${wet} · 바람 ${w.wind}m/s</div></div>
+    ${w.alerts.length?`<div class="wx-al">${w.alerts.map(a=>`<span class="lv${a.lv}">${WXA[a.k]||''} ${esc(a.t)}</span>`).join('')}</div>`:''}`;
+  el2.title=`${w.place||''} · 체감 ${w.feel}° · 순간 바람 ${w.gust}m/s${w.alerts.length?' · 주의 신호는 예보값 기준이에요 (기상청 공식 특보 아님)':''}\n누르면 자세한 날씨를 물어봐요`;
+  el2.hidden=false;
+  el2.onclick=()=>{ composer.ta.value='오늘 내 지역 날씨 자세히 알려줘: 시간대별 기온·비/눈, 바람, 기상특보가 있는지, 옷차림과 우산 필요 여부'; composer.ta.focus(); composer.ta.dispatchEvent(new Event('input')); }; }
+
 /* ---------------- render ---------------- */
 function render(){
   const view=$('#view'), dock=$('#dock'); view.innerHTML=''; dock.innerHTML='';
@@ -849,9 +881,9 @@ function render(){
     const lede = kind==='code' ? (folder?'이 폴더에서 무엇을 만들거나 고칠까요?':'작업할 프로젝트 폴더를 고르고, 무엇을 할지 적어 주세요.')
       : h<6?'조용한 새벽이에요.': h<12?'좋은 아침이에요. 오늘은 무엇부터 할까요?': h<18?'오후에 정리할 게 있나요?':'오늘 하루를 정리해 볼까요?';
     view.innerHTML=kind==='code' ? `<h1 class="date">Source</h1><p class="lede">${lede}</p>`
-      : `<div class="neo-orb"><i></i><b></b></div><p class="hello">안녕하세요${window.NEO_ME&&NEO_ME.name?', '+esc(NEO_ME.name)+'님':''}, ${esc(yeyo(window.NEO_NAME||'Neo'))}${NET.online?' · 온라인':' · 오프라인'}</p><h1 class="date">${now.toLocaleDateString('ko-KR',{month:'long',day:'numeric',weekday:'long'})}</h1><p class="lede">${lede}</p>`;
+      : `<div class="neo-orb"><i></i><b></b></div><p class="hello">안녕하세요${window.NEO_ME&&NEO_ME.name?', '+esc(NEO_ME.name)+'님':''}, ${esc(yeyo(window.NEO_NAME||'Neo'))}${NET.online?' · 온라인':' · 오프라인'}</p><div class="dayrow"><h1 class="date">${now.toLocaleDateString('ko-KR',{month:'long',day:'numeric',weekday:'long'})}</h1><button class="wxc" id="wxCard" hidden></button></div><p class="lede">${lede}</p>`;
     composer.ta.placeholder = kind==='code' ? '예: 이 프로젝트 구조 설명해줘 / 로그인 버그 고쳐줘 / 테스트 추가해줘' : 'NEO에게 무엇이든 물어보세요';
-    view.appendChild(composer); drawMeta();
+    view.appendChild(composer); drawMeta(); if(kind!=='code') drawWeather();
     const q=document.createElement('div'); q.className='quick';
     (kind==='code' ? [['folder','#007AFF','구조 파악','폴더를 읽고 구조와 역할을 설명해요','','이 프로젝트의 구조와 각 파일의 역할을 설명해줘'],
        ['check','#FF3B30','버그 고치기','원인을 찾아 고치고 실행해서 확인해요','','실행하면 나는 오류를 찾아서 고치고, 고친 뒤 실제로 실행해서 확인해줘:\n\n'],
