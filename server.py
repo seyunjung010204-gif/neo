@@ -1383,9 +1383,8 @@ class CloudRun:
             if len(members) == 1:
                 one = lambda w: ASK_PROMPT.format(ctx=ctx, name=cloud.NAMES[w], others="없음", strength=cloud.STRENGTH[w],
                                                   hist=hist, text=text, imgs=imgs).replace("다른 AI(없음)와 함께 사용자 질문에 대한 짧은 회의에 참여한다. ", "")
-                w1, out1, ok1 = self.fallback([members[0]], "답변", one, stream=True, timeout=600, images=images)
-                if ok1 and strict:
-                    self.verify(ctx, text, w1, out1, [m for m in providers.ORDER if av.get(m) and m != w1])
+                # 단독 탭(Claude·GPT·Gemini 하나만)은 원래 쓰던 것처럼 빠르게: 교차 검증은 Nexus에서만 한다
+                self.fallback([members[0]], "답변", one, stream=True, timeout=600, images=images)
                 return
             if eco_on():
                 # Eco: 조사 1명 → 메인이 답 → 검증 1명 (모두가 같은 답을 따로 쓰지 않는다)
@@ -2419,6 +2418,14 @@ class H(BaseHTTPRequestHandler):
 if __name__ == "__main__":
     srv = ThreadingHTTPServer(("127.0.0.1", PORT), H)
     updater.start_background()
+    def _warm():            # 시작할 때 위치·날씨를 미리 받아 두어 첫 질문도 기다리지 않게
+        try:
+            loc = cloud.location()
+            if loc:
+                cloud.weather(loc, wait=True)
+        except Exception:
+            pass
+    threading.Thread(target=_warm, daemon=True).start()
     def _model_watch():
         time.sleep(15)
         while True:

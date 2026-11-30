@@ -183,10 +183,16 @@ WMO = {0: "맑음", 1: "대체로 맑음", 2: "구름 조금", 3: "흐림", 45: 
        95: "뇌우", 96: "우박 동반 뇌우", 99: "우박 동반 뇌우"}
 
 
-def weather(loc):
+def weather(loc, wait=False):
+    """질문을 기다리게 하지 않는다: 저장된 날씨를 바로 쓰고, 오래됐으면 뒤에서 새로 받아 둔다."""
     c = _cache.get("wx")
     if c and time.time() - c[0] < 600:
         return c[1]
+    if not wait:
+        if not _cache.get("wx_busy"):
+            _cache["wx_busy"] = True
+            threading.Thread(target=lambda: (weather(loc, wait=True), _cache.pop("wx_busy", None)), daemon=True).start()
+        return c[1] if c else None
     try:
         j = _get_json("https://api.open-meteo.com/v1/forecast?latitude=%s&longitude=%s&timezone=auto"
                       "&current=temperature_2m,apparent_temperature,relative_humidity_2m,precipitation,weather_code,wind_speed_10m"
