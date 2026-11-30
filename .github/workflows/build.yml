@@ -48,6 +48,7 @@ jobs:
 
   mac:
     strategy:
+      fail-fast: false
       matrix:
         include:
           - { runner: macos-15, arch: aarch64, label: AppleSilicon }
@@ -68,8 +69,7 @@ jobs:
           cp -R *.py *.html *.js *.json VERSION requirements.txt toolkit skills_default $B/Resources/neo/
           mkdir -p $B/Resources/neo/toolkit/fonts
           for f in Regular Bold; do curl -sSL -o "$B/Resources/neo/toolkit/fonts/NanumGothic-$f.ttf" "https://raw.githubusercontent.com/google/fonts/main/ofl/nanumgothic/NanumGothic-$f.ttf"; done
-          python3 -m pip install pillow
-          python3 app/make_icon.py icon_1024.png
+          $B/Resources/python/bin/python3 app/make_icon.py icon_1024.png
           mkdir icon.iconset
           for s in 16 32 128 256 512; do sips -z $s $s icon_1024.png --out icon.iconset/icon_${s}x${s}.png; d=$((s*2)); sips -z $d $d icon_1024.png --out icon.iconset/icon_${s}x${s}@2x.png; done
           iconutil -c icns icon.iconset -o $B/Resources/AppIcon.icns
