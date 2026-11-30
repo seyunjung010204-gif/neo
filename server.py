@@ -4,7 +4,7 @@
 실행:  python3 ~/local-claude/server.py      ->  http://localhost:8787
 기능:  스트리밍 채팅 · 스킬 · 확장 사고 · 이미지 인식 · 파이썬 실행 도구(PPT/PDF/Word/Excel 생성) · 파일 다운로드
 """
-import json, mimetypes, os, re, subprocess, sys, time, urllib.request, urllib.error, urllib.parse
+import json, mimetypes, os, platform, re, subprocess, sys, time, urllib.request, urllib.error, urllib.parse
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from pathlib import Path
 
@@ -698,6 +698,38 @@ SYNTH_PROMPT = """{ctx}
 
 {answers}"""
 
+FACT_RULES = """[할루시네이션 억제 — 사용자가 끄기 전까지 항상 지킨다]
+- 모르는 것은 모른다고 쓴다. 그럴듯하게 지어내지 않는다 (사람·기관·논문·URL·숫자·날짜·API·함수 이름 포함).
+- 숫자·날짜·고유명사·인용은 검색이나 파일로 확인한 것만 쓰고 출처를 단다. 확인 못 한 것은 '(미확인)'으로 표시한다.
+- 추측이면 '추측'이라고 밝힌다. 코드는 실제로 존재하는 라이브러리·함수·옵션만 쓰고, 가능하면 실행해서 확인한다."""
+
+FACTCHECK_PROMPT = """{ctx}
+
+너는 {name}이고 Nexus 팀의 **사실 검증 담당**이다. 동료 AI({lead})가 사용자에게 줄 답을 썼다. 답에 틀린 사실이나 지어낸 내용(할루시네이션)이 있는지 검증한다.
+[사용자 질문]
+{text}
+
+[검증할 답]
+{answer}
+
+방법: 답에서 사실 주장(숫자·날짜·이름·인용·출처·URL·코드 API)을 뽑아 중요한 것부터 직접 검색하거나 확인한다. 출처 링크가 실제로 그 내용을 말하는지도 본다.
+답변 형식: 첫 줄에 `OK` 또는 `수정 필요`. 수정 필요면 문제 주장만 최대 6개: `주장 → 실제(근거·출처) → 고칠 문장`. 확인할 수 없는 주장은 `미확인`으로 적는다. 문체·취향은 적지 않는다."""
+
+CORRECT_PROMPT = """{ctx}
+
+너는 {name}이다. 네가 쓴 답에 대해 동료 AI들이 사실 검증 결과를 냈다.
+[사용자 질문]
+{text}
+
+[네 답]
+{answer}
+
+[사실 검증 결과]
+{checks}
+
+검증 의견이 근거가 있으면 반영해 고치고, 의견끼리 다르면 직접 확인해 맞는 쪽을 따른다. 끝까지 확인할 수 없는 내용은 빼거나 '(미확인)'으로 표시한다.
+출력은 **고친 최종 답 본문만** 한국어로 쓴다(과정 설명 없이). 맨 끝에 한 줄: `> 사실 검증: ` 뒤에 무엇을 고쳤는지 짧게."""
+
 ADVICE_PROMPT = """{ctx}
 
 작업 폴더: {work}
@@ -782,7 +814,7 @@ CODE_REVIEW_PROMPT = """{ctx}
 [실제로 바뀐 내용 (diff)]
 {diff}
 
-확인할 것: 완료 조건을 모두 만족하는지, 버그·경계 사례·오류 처리, 기존 코드와 어긋나는 부분, 보안 문제, 테스트가 실제로 통과하는지.
+확인할 것: 완료 조건을 모두 만족하는지, 버그·경계 사례·오류 처리, 기존 코드와 어긋나는 부분, 보안 문제, 테스트가 실제로 통과하는지, 존재하지 않는 라이브러리·함수·옵션을 쓰거나 보고가 실제 결과와 다른 곳(할루시네이션)은 없는지.
 답변 형식: 첫 줄에 `OK` 또는 `수정 필요`. 수정 필요면 실제 문제만 최대 5개 (파일:줄 · 무엇이 잘못됐고 · 어떻게 고칠지 · 재현 방법). 취향 차이는 적지 않는다."""
 
 DOC_REVIEW_PROMPT = """{ctx}
@@ -801,7 +833,7 @@ DOC_REVIEW_PROMPT = """{ctx}
 [만들어진 파일]
 {diff}
 
-확인할 것: 요청을 빠짐없이 다뤘는지, 사실·숫자·인용이 자료와 맞는지(출처 없는 주장), 논리 흐름과 구성, 결론이 분명한지, 발표자료는 슬라이드마다 핵심 한 문장·글자 과밀·디자인 일관성, 논문·보고서는 구조(서론-방법-결과-논의)·인용 형식·분량.
+확인할 것: 요청을 빠짐없이 다뤘는지, 사실·숫자·인용이 자료와 맞는지(출처 없는 주장, 지어낸 논문·통계·URL은 직접 검색해 확인하고 하나라도 있으면 `수정 필요`), 논리 흐름과 구성, 결론이 분명한지, 발표자료는 슬라이드마다 핵심 한 문장·글자 과밀·디자인 일관성, 논문·보고서는 구조(서론-방법-결과-논의)·인용 형식·분량.
 답변 형식: 첫 줄에 `OK` 또는 `수정 필요`. 수정 필요면 실제 문제만 최대 5개 (파일·쪽/슬라이드 번호 · 문제 · 고칠 방법)."""
 
 FIX_PROMPT = """{ctx}
@@ -831,6 +863,7 @@ import publish
 import account
 import osutil
 import providers
+import updater
 
 
 def datetime_now():
@@ -945,6 +978,107 @@ PLAN_RANK = {
 TASK_PREF = {"code": ["claude", "codex", "gemini"], "task": ["claude", "codex", "gemini"],
              "doc": ["claude", "codex", "gemini"], "paper": ["claude", "gemini", "codex"],
              "image": ["codex", "gemini", "claude"], "chat": ["claude", "codex", "gemini", "liner"]}
+
+
+# ---------------- 관리자(소유자) · 제보 · 업데이트 ----------------
+_ROLE = {"t": 0, "admin": False, "db_admin": False}
+
+
+def dev_copy():
+    """개발 원본(소유자 맥의 ~/local-claude)에서 실행 중인지 — 배포판은 실행기가 NEO_DATA 를 정해 준다."""
+    return not updater.enabled() and Path(os.environ.get("NEO_DATA") or APP).resolve() == APP
+
+
+def admin_info(fresh=False):
+    if fresh or time.time() - _ROLE["t"] > 120:
+        try:
+            u = account.me()
+        except Exception:
+            u = None
+        db = bool(u and u.get("role") == "admin")
+        _ROLE.update(t=time.time(), db_admin=db, admin=db or dev_copy())
+    return _ROLE
+
+
+def recent_errors(n=8):
+    try:
+        lines = (cloud.SETTINGS.parent / "cloud_errors.log").read_text(encoding="utf-8").splitlines()[-n:]
+        return [l[:300] for l in lines]
+    except Exception:
+        return []
+
+
+def bump(v, kind="patch"):
+    a = [int(x) for x in (re.findall(r"\d+", v) + ["0", "0", "0"])[:3]]
+    if kind == "major":
+        a = [a[0] + 1, 0, 0]
+    elif kind == "minor":
+        a = [a[0], a[1] + 1, 0]
+    else:
+        a[2] += 1
+    return ".".join(map(str, a))
+
+
+RELEASE_DIR = HOME / "neo-release"
+
+
+def apply_release(notes, ids, kind="patch"):
+    """소유자가 '반영'을 누르면: 버전 올리기 → 업데이트 내용 기록 → 공개 저장소 갱신 → 태그 push (자동 빌드·배포)."""
+    log = []
+    run = lambda cmd, cwd: subprocess.run(cmd, cwd=str(cwd), capture_output=True, text=True, timeout=180)
+    if not (RELEASE_DIR / ".git").exists():
+        raise RuntimeError("공개 저장소 폴더(~/neo-release)가 없어요")
+    st = run(["git", "status", "--porcelain"], RELEASE_DIR)
+    tags = run(["git", "tag", "--list", "v*"], RELEASE_DIR).stdout.split()
+    cur = updater.version()
+    for t in tags:
+        if updater._v(t) > updater._v(cur):
+            cur = t.lstrip("v")
+    new = bump(cur, kind) if tags else (cur if cur != "0.0.0" else "1.0.0")
+    clean = [str(n).strip()[:200] for n in notes if str(n).strip()][:12]
+    if not clean:
+        raise RuntimeError("업데이트 내용을 한 줄 이상 적어 주세요")
+    (APP / "VERSION").write_text(new + "\n", encoding="utf-8")
+    (APP / "whatsnew.json").write_text(json.dumps({"version": new, "date": time.strftime("%Y-%m-%d"), "notes": clean},
+                                                  ensure_ascii=False, indent=1), encoding="utf-8")
+    r = run([sys.executable, str(APP / "make_release.py")], APP)
+    log.append(r.stdout.strip()[-300:])
+    if r.returncode != 0:
+        raise RuntimeError("공개용 파일 만들기 실패: " + (r.stdout + r.stderr)[-400:])
+    run(["git", "add", "-A"], RELEASE_DIR)
+    msg = f"v{new}: " + " / ".join(clean)[:300] + "\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
+    c = run(["git", "commit", "-m", msg], RELEASE_DIR)
+    if c.returncode != 0 and "nothing to commit" not in c.stdout:
+        raise RuntimeError("커밋 실패: " + (c.stdout + c.stderr)[-300:])
+    run(["git", "tag", f"v{new}"], RELEASE_DIR)
+    ps = run(["git", "push", "origin", "HEAD", f"v{new}"], RELEASE_DIR)
+    if ps.returncode != 0:
+        raise RuntimeError("GitHub에 올리기 실패: " + ps.stderr[-300:])
+    log.append(f"v{new} 태그를 올렸어요 — 자동 빌드가 끝나면(약 10분) 모두에게 업데이트돼요")
+    try:
+        account.release_add(new, clean)
+    except Exception as e:
+        log.append(f"(업데이트 내용 서버 기록 실패: {e})")
+    for i in ids or []:
+        try:
+            account.feedback_update(i, {"status": "applied", "version_fixed": new})
+        except Exception:
+            pass
+    return new, log
+
+
+def fact_check_on():
+    """할루시네이션 교차 검증 — 기본은 켜짐, 사용자가 설정에서 끌 수 있다."""
+    try:
+        return json.loads(cloud.SETTINGS.read_text(encoding="utf-8")).get("fact_check", True) is not False
+    except Exception:
+        return True
+
+
+def worth_checking(answer):
+    """인사·짧은 잡담은 건너뛰고, 사실 주장이 있을 만한 답만 검증한다."""
+    a = answer or ""
+    return len(a) > 350 or bool(re.search(r"\d{2,}|https?://|\d+[%년월일원명개]", a))
 
 
 def pick_lead(members, task):
@@ -1087,7 +1221,34 @@ class CloudRun:
                 self.emit({"badge": f"{cloud.NAMES[who]}가 {self.why.get(who, '응답 실패')}로 막혀 {nxt}로 이어서 합니다"})
         return None, "", False
 
-    def parallel(self, jobs, grace=None):
+    def verify(self, ctx, text, writer, answer, checkers):
+        """다른 AI들이 답의 사실 주장을 교차 검증하고, 문제가 있으면 쓴 AI가 고쳐 답을 바꾼다."""
+        checkers = [w for w in checkers if w != writer][:3]
+        if not checkers or not worth_checking(answer) or self.stop.is_set():
+            return answer
+        self.emit({"badge": "사실 검증 중 · " + ", ".join(cloud.NAMES[w] for w in checkers) + "가 할루시네이션을 확인합니다"})
+        res = self.parallel([((w, "사실 검증", FACTCHECK_PROMPT.format(ctx=ctx, name=cloud.NAMES[w], lead=cloud.NAMES[writer],
+                                                                    text=text, answer=answer[:9000])), {"timeout": 240})
+                             for w in checkers], grace=60, min_jobs=2)
+        done = [(w, r[0]) for w, r in zip(checkers, res) if r[1]]
+        issues = [(w, o) for w, o in done if not o.lstrip("`* ").upper().startswith("OK")]
+        if not done:
+            return answer
+        if not issues:
+            self.emit({"badge": "사실 검증 통과 · " + ", ".join(cloud.NAMES[w] for w, _ in done) + " 확인"})
+            return answer
+        if self.stop.is_set():
+            return answer
+        checks = "\n\n".join(f"[{cloud.NAMES[w]}]\n{o}" for w, o in issues)
+        _, fixed, ok = self.fallback([writer], "검증 반영", lambda w: CORRECT_PROMPT.format(ctx=ctx, name=cloud.NAMES[w], text=text,
+                                                                                         answer=answer[:9000], checks=checks[:9000]), timeout=400)
+        if ok and fixed.strip():
+            self.emit({"replace": fixed})
+            self.emit({"badge": "사실 검증 반영 완료"})
+            return fixed
+        return answer
+
+    def parallel(self, jobs, grace=None, min_jobs=3):
         """여러 AI를 동시에 실행. grace 초가 주어지면, 하나만 남았을 때 그만큼만 더 기다리고 넘어간다."""
         res = [(f"[오류] 시간 안에 답하지 못해 제외했습니다", False)] * len(jobs)
         done = threading.Semaphore(0)
@@ -1101,7 +1262,7 @@ class CloudRun:
         ts = [threading.Thread(target=go, args=(i, j), daemon=True) for i, j in enumerate(jobs)]
         [t.start() for t in ts]
         for k in range(len(ts)):
-            last = grace and len(ts) > 2 and k == len(ts) - 1
+            last = grace and len(ts) >= min_jobs and k == len(ts) - 1
             if not done.acquire(timeout=grace if last else None):
                 [e.set() for e in stops]          # 늦은 AI 중단 → 카드에 '제외' 표시
                 done.acquire(timeout=5)
@@ -1152,6 +1313,9 @@ class CloudRun:
         hist = _hist(msgs)
         ctx = cloud.realtime_context(True)
         ctx += "\n\n[사용자 프로필·답변 규칙 — 반드시 따른다]\n" + profile_text()
+        strict = fact_check_on()
+        if strict:
+            ctx += "\n\n" + FACT_RULES
         px = project_extras(self.work, text)
         if px:
             ctx += "\n\n" + px
@@ -1193,7 +1357,9 @@ class CloudRun:
             if len(members) == 1:
                 one = lambda w: ASK_PROMPT.format(ctx=ctx, name=cloud.NAMES[w], others="없음", strength=cloud.STRENGTH[w],
                                                   hist=hist, text=text, imgs=imgs).replace("다른 AI(없음)와 함께 사용자 질문에 대한 짧은 회의에 참여한다. ", "")
-                self.fallback([members[0]], "답변", one, stream=True, timeout=600, images=images)
+                w1, out1, ok1 = self.fallback([members[0]], "답변", one, stream=True, timeout=600, images=images)
+                if ok1 and strict:
+                    self.verify(ctx, text, w1, out1, [m for m in providers.ORDER if av.get(m) and m != w1])
                 return
             names = lambda w: ", ".join(cloud.NAMES[m] for m in members if m != w)
             jobs = [((w, "의견", ASK_PROMPT.format(ctx=ctx, name=cloud.NAMES[w], others=names(w), strength=cloud.STRENGTH[w],
@@ -1208,10 +1374,14 @@ class CloudRun:
             if len(good) == 1:
                 self.emit({"message": {"role": "assistant", "content": good[0][1]}})
                 self.answered = True
+                if strict:
+                    self.verify(ctx, text, good[0][0], good[0][1], [m for m in members if m != good[0][0]])
                 return
             answers = "\n\n".join(f"[{cloud.NAMES[w]}의 답변]\n{a}" for w, a in good)
-            _, _, ok = self.fallback([pick_lead(members, "chat")], "최종 정리", lambda w: SYNTH_PROMPT.format(ctx=ctx, hist=hist, text=text, answers=answers),
-                                     stream=True, timeout=400)
+            wl, final, ok = self.fallback([pick_lead(members, "chat")], "최종 정리", lambda w: SYNTH_PROMPT.format(ctx=ctx, hist=hist, text=text, answers=answers),
+                                          stream=True, timeout=400)
+            if ok and strict:
+                self.verify(ctx, text, wl, final, [m for m in members if m != wl])
             if not ok and not getattr(self, "offline", False):      # 정리 담당이 모두 막히면 가장 긴 답을 그대로
                 self.emit({"message": {"role": "assistant", "content": max(good, key=lambda x: len(x[1]))[1]}})
                 self.answered = True
@@ -1372,7 +1542,7 @@ class H(BaseHTTPRequestHandler):
                 "current": {w: {"model": cloud.model_of(w), "effort": (st.get("effort") or {}).get(w, "auto")} for w in providers.ORDER},
                 "lead": st.get("lead") or {}, "lead_auto": {t: pick_lead([w for w in providers.ORDER if cloud.available().get(w)] or ["claude"], t)
                                                            for t in ("code", "doc", "paper", "chat")},
-                "assistant_name": st.get("assistant_name") or "Neo", "agent_browser": bool(st.get("agent_browser")),
+                "assistant_name": st.get("assistant_name") or "Neo", "agent_browser": bool(st.get("agent_browser")), "fact_check": st.get("fact_check", True) is not False,
                 "os": "windows" if osutil.WIN else "mac" if osutil.MAC else "linux"})
         if p == "/api/local/catalog":
             hw = providers.hardware()
@@ -1385,6 +1555,23 @@ class H(BaseHTTPRequestHandler):
             return self.send_json({"hardware": hw, "models": providers.local_recommend(hw), "installed": have,
                                    "ollama": running, "ollama_installed": bool(osutil.which("ollama", "/Applications/Ollama.app/Contents/Resources/ollama")),
                                    "local_models": lm, "pulls": PULLS})
+        if p == "/api/feedback":
+            try:
+                a = admin_info()
+                return self.send_json({"admin": a["db_admin"], "dev": dev_copy(), "items": account.feedback_list()})
+            except Exception as e:
+                return self.send_json({"admin": False, "items": [], "error": str(e)})
+        if p == "/api/update/info":
+            st = cloud.settings()
+            ver = updater.version()
+            seen = st.get("seen_version")
+            wn = None
+            if seen != ver:
+                if seen:                      # 처음 설치가 아니라 업데이트된 경우만 보여 준다
+                    wn = updater.whats_new_local() or {"version": ver, "notes": account.release_notes(ver) or []}
+                st["seen_version"] = ver
+                cloud.SETTINGS.write_text(json.dumps(st, ensure_ascii=False, indent=1), encoding="utf-8")
+            return self.send_json({"version": ver, "auto": updater.enabled(), "state": updater.STATE, "whatsnew": wn})
         if p == "/api/auth/me":
             try:
                 u = account.me()
@@ -1395,7 +1582,9 @@ class H(BaseHTTPRequestHandler):
                 if st.get("user_name") != u["name"]:
                     st["user_name"] = u["name"]
                     cloud.SETTINGS.write_text(json.dumps(st, ensure_ascii=False, indent=1), encoding="utf-8")
-            return self.send_json({"user": u, "configured": bool(account.conf()[0]), "device": account.device_id()[:8]})
+            a = admin_info(fresh=True)
+            return self.send_json({"user": u, "configured": bool(account.conf()[0]), "device": account.device_id()[:8],
+                                   "admin": a["admin"], "db_admin": a["db_admin"], "dev": dev_copy()})
         if p in ("/auth/callback", "/auth/naver"):
             q = dict(urllib.parse.parse_qsl(urllib.parse.urlparse(self.path).query))
             try:
@@ -1569,6 +1758,55 @@ class H(BaseHTTPRequestHandler):
     def do_POST(self):
         if self.path == "/api/chat":
             return self.chat()
+        if self.path == "/api/feedback":
+            b = self.body()
+            if not (b.get("title") or "").strip():
+                return self.send_json({"ok": False, "error": "제목을 적어 주세요"})
+            ctx = {"version": updater.version(), "os": platform.platform()[:60], "ais": providers.chosen(),
+                   "errors": recent_errors() if b.get("logs", True) else []}
+            try:
+                return self.send_json({"ok": True, "item": account.feedback_submit(b.get("kind"), b["title"], b.get("body", ""), ctx)})
+            except Exception as e:
+                return self.send_json({"ok": False, "error": str(e)})
+        if self.path == "/api/feedback/update":
+            b = self.body()
+            if not admin_info()["db_admin"]:
+                return self.send_json({"ok": False, "error": "관리자만 할 수 있어요"})
+            try:
+                account.feedback_update(b["id"], b)
+                return self.send_json({"ok": True})
+            except Exception as e:
+                return self.send_json({"ok": False, "error": str(e)})
+        if self.path == "/api/feedback/fix":
+            b = self.body()
+            if not (admin_info()["db_admin"] and dev_copy()):
+                return self.send_json({"ok": False, "error": "소유자 맥의 개발 원본에서만 할 수 있어요"})
+            it = b.get("item") or {}
+            ctx = it.get("context") or {}
+            prompt = (f"NEO 앱 사용자 제보를 고쳐 줘. ({'버그' if it.get('kind') == 'bug' else '사용성 개선'})\n"
+                      f"제목: {it.get('title', '')}\n내용: {it.get('body', '')}\n"
+                      f"제보 환경: 버전 {ctx.get('version', '?')} · {ctx.get('os', '?')}\n"
+                      + ("최근 오류:\n" + "\n".join(ctx.get("errors") or []) + "\n" if ctx.get("errors") else "")
+                      + "\n이 폴더는 NEO 앱 원본이다(server.py·cloud.py·index.html·onboard.js 등). 원인을 찾아 필요한 부분만 고치고, "
+                        "python3 -c 'import ast' 로 문법 확인 등 가능한 검증을 한다. 맥·윈도우 둘 다 동작해야 한다. "
+                        "개인 정보·API 키는 코드에 넣지 않는다. 서버를 재시작하거나 git push 하지 않는다. 끝나면 바꾼 내용을 사용자 눈높이로 한 줄 요약도 적는다.")
+            try:
+                account.feedback_update(it.get("id"), {"status": "working"})
+            except Exception:
+                pass
+            return self.send_json({"ok": True, "folder": str(APP), "prompt": prompt})
+        if self.path == "/api/release/apply":
+            b = self.body()
+            if not (admin_info(fresh=True)["db_admin"] and dev_copy()):
+                return self.send_json({"ok": False, "error": "소유자 맥의 개발 원본에서만 반영할 수 있어요"})
+            try:
+                ver, log = apply_release(b.get("notes") or [], b.get("ids") or [], b.get("kind") or "patch")
+                return self.send_json({"ok": True, "version": ver, "log": log})
+            except Exception as e:
+                return self.send_json({"ok": False, "error": str(e)})
+        if self.path == "/api/update/check":
+            threading.Thread(target=updater.check, daemon=True).start()
+            return self.send_json({"ok": True, "state": updater.STATE})
         if self.path == "/api/handoff":
             b = self.body()
             f = DATA / f"{safe_id(b.get('conv'))}.json"
@@ -1697,6 +1935,8 @@ class H(BaseHTTPRequestHandler):
                     st["assistant_name"] = (str(b["assistant_name"]).strip() or "Neo")[:20]
                 if "agent_browser" in b:
                     st["agent_browser"] = bool(b["agent_browser"])
+                if "fact_check" in b:
+                    st["fact_check"] = bool(b["fact_check"])
                 cloud.SETTINGS.write_text(json.dumps(st, ensure_ascii=False, indent=1), encoding="utf-8")
                 account.push_settings()
                 return self.send_json({"ok": True})
@@ -2110,6 +2350,7 @@ class H(BaseHTTPRequestHandler):
 
 if __name__ == "__main__":
     srv = ThreadingHTTPServer(("127.0.0.1", PORT), H)
+    updater.start_background()
     print(f"Local Claude 실행 중 → http://localhost:{PORT}  (종료: Ctrl+C)")
     try:
         srv.serve_forever()

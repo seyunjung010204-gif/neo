@@ -22,6 +22,26 @@ def data_dir():
     return base
 
 
+def _ver(d):
+    try:
+        import re
+        return tuple(int(x) for x in re.findall(r"\d+", (Path(d) / "VERSION").read_text())[:3])
+    except Exception:
+        return (0,)
+
+
+def code_dir(data):
+    """자동 업데이트로 받아 둔 새 버전 코드가 있고 설치된 것보다 새로우면 그것을 쓴다."""
+    try:
+        cur = (Path(data) / "app_versions" / "current").read_text().strip()
+        d = Path(data) / "app_versions" / cur
+        if (d / "server.py").exists() and _ver(d) > _ver(APPDIR):
+            return d
+    except Exception:
+        pass
+    return APPDIR
+
+
 def alive():
     try:
         urllib.request.urlopen(URL + "api/net", timeout=1)
@@ -44,7 +64,8 @@ def main():
     if not alive():
         log = open(Path(env["NEO_DATA"]) / "server.log", "a", encoding="utf-8")
         flags = 0x08000000 if sys.platform.startswith("win") else 0      # 콘솔 창 숨김
-        proc = subprocess.Popen([str(py), str(APPDIR / "server.py")], cwd=str(APPDIR), env=env,
+        code = code_dir(env["NEO_DATA"])
+        proc = subprocess.Popen([str(py), str(code / "server.py")], cwd=str(code), env=env,
                                 stdout=log, stderr=log, creationflags=flags)
         for _ in range(80):
             if alive():

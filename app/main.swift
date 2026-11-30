@@ -18,6 +18,20 @@ let DATADIR: String = {
     try? FileManager.default.createDirectory(atPath: d, withIntermediateDirectories: true)
     return d
 }()
+// 자동 업데이트로 받아 둔 새 버전 코드(데이터 폴더/app_versions/<버전>)가 설치된 것보다 새로우면 그것을 쓴다
+func verTuple(_ dir: String) -> [Int] {
+    let t = (try? String(contentsOfFile: "\(dir)/VERSION", encoding: .utf8)) ?? "0"
+    return t.split(whereSeparator: { !$0.isNumber }).prefix(3).compactMap { Int($0) }
+}
+let CODEDIR: String = {
+    guard IS_BUNDLED,
+          let cur = try? String(contentsOfFile: "\(DATADIR)/app_versions/current", encoding: .utf8)
+            .trimmingCharacters(in: .whitespacesAndNewlines), !cur.isEmpty else { return APPDIR }
+    let d = "\(DATADIR)/app_versions/\(cur)"
+    if FileManager.default.fileExists(atPath: "\(d)/server.py") && verTuple(d).lexicographicallyPrecedes(verTuple(APPDIR)) == false
+        && verTuple(d) != verTuple(APPDIR) { return d }
+    return APPDIR
+}()
 let URL_STR = "http://localhost:\(PORT)/"
 
 final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler, WKUIDelegate, WKNavigationDelegate, NSWindowDelegate, CLLocationManagerDelegate {
@@ -138,7 +152,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         if alive("http://localhost:\(PORT)/api/status") { return }
         let p = Process()
         p.executableURL = URL(fileURLWithPath: PYTHON)
-        p.arguments = ["\(APPDIR)/server.py"]
+        p.arguments = ["\(CODEDIR)/server.py"]
+        p.currentDirectoryURL = URL(fileURLWithPath: CODEDIR)
         var env = ProcessInfo.processInfo.environment
         env["OLLAMA_CONTEXT_LENGTH"] = env["OLLAMA_CONTEXT_LENGTH"] ?? "32768"
         env["NEO_DATA"] = DATADIR

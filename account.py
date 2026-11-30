@@ -127,16 +127,17 @@ def me():
     if not t:
         return None
     u = (_load() or {}).get("user") or {}
-    name = ""
+    name, role = "", "user"
     try:
-        p = _req("GET", f"/rest/v1/profiles?id=eq.{u.get('id')}&select=name,provider", token=t)
+        p = _req("GET", f"/rest/v1/profiles?id=eq.{u.get('id')}&select=name,provider,role", token=t)
         if p:
             name = p[0].get("name") or ""
+            role = p[0].get("role") or "user"
     except AuthError:
         pass
     meta = u.get("user_metadata") or {}
     return {"id": u.get("id"), "email": u.get("email", ""), "provider": (u.get("app_metadata") or {}).get("provider", "email"),
-            "name": name or meta.get("name") or meta.get("full_name") or (u.get("email") or "").split("@")[0]}
+            "name": name or meta.get("name") or meta.get("full_name") or (u.get("email") or "").split("@")[0], "role": role}
 
 
 def signup(email, password, name, redirect):
@@ -367,3 +368,44 @@ def _safe(fn):
         fn()
     except Exception:
         pass
+
+
+# ---------------- 버그·개선 제보 · 릴리스 노트 ----------------
+def _tok():
+    t = token()
+    if not t:
+        raise AuthError("로그인이 필요해요")
+    return t
+
+
+def feedback_submit(kind, title, body, context):
+    r = _req("POST", "/rest/v1/feedback", {"kind": "bug" if kind == "bug" else "idea", "title": title.strip()[:200],
+                                           "body": (body or "").strip()[:8000], "context": context or {}},
+             token=_tok(), headers={"Prefer": "return=representation"})
+    return r[0] if isinstance(r, list) and r else r
+
+
+def feedback_list(status=None):
+    q = "/rest/v1/feedback?select=*&order=created_at.desc&limit=200"
+    if status:
+        q += "&status=eq." + urllib.parse.quote(status)
+    return _req("GET", q, token=_tok())
+
+
+def feedback_update(fid, fields):
+    allowed = {k: v for k, v in fields.items() if k in ("status", "admin_note", "version_fixed")}
+    allowed["updated_at"] = "now()"
+    return _req("PATCH", f"/rest/v1/feedback?id=eq.{int(fid)}", allowed, token=_tok(), headers={"Prefer": "return=representation"})
+
+
+def release_add(version, notes):
+    return _req("POST", "/rest/v1/releases", {"version": version, "notes": notes}, token=_tok(),
+                headers={"Prefer": "resolution=merge-duplicates"})
+
+
+def release_notes(version):
+    try:
+        r = _req("GET", "/rest/v1/releases?select=version,notes&version=eq." + urllib.parse.quote(version), timeout=6)
+        return r[0]["notes"] if r else None
+    except Exception:
+        return None

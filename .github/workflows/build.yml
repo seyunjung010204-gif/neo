@@ -17,7 +17,7 @@ jobs:
   windows:
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: 내장 파이썬 준비
         shell: bash
         run: |
@@ -28,7 +28,8 @@ jobs:
         shell: bash
         run: |
           mkdir -p dist/NEO/app
-          cp -R *.py *.html *.js *.json toolkit skills_default dist/NEO/app/
+          echo "{\"repo\": \"$GITHUB_REPOSITORY\"}" > update_source.json
+          cp -R *.py *.html *.js *.json VERSION requirements.txt toolkit skills_default dist/NEO/app/
           mkdir -p dist/NEO/app/toolkit/fonts
           for f in Regular Bold; do curl -sSL -o "dist/NEO/app/toolkit/fonts/NanumGothic-$f.ttf" "https://raw.githubusercontent.com/google/fonts/main/ofl/nanumgothic/NanumGothic-$f.ttf"; done
           python -m pip install pillow
@@ -39,7 +40,7 @@ jobs:
         run: |
           $ver = if ($env:GITHUB_REF_NAME -like 'v*') { $env:GITHUB_REF_NAME.TrimStart('v') } else { '0.0.0' }
           & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" "/DMyVersion=$ver" installer.iss
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v5
         with: { name: NEO-Windows, path: Output/NEO-Setup.exe }
       - if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
@@ -49,11 +50,11 @@ jobs:
     strategy:
       matrix:
         include:
-          - { runner: macos-14, arch: aarch64, label: AppleSilicon }
-          - { runner: macos-13, arch: x86_64, label: Intel }
+          - { runner: macos-15, arch: aarch64, label: AppleSilicon }
+          - { runner: macos-15-intel, arch: x86_64, label: Intel }
     runs-on: ${{ matrix.runner }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: 앱 만들기
         run: |
           set -e
@@ -63,7 +64,8 @@ jobs:
           curl -sSL -o py.tar.gz "https://github.com/astral-sh/python-build-standalone/releases/download/${PBS}/cpython-${PYV}+${PBS}-${{ matrix.arch }}-apple-darwin-install_only.tar.gz"
           tar -xzf py.tar.gz -C $B/Resources
           $B/Resources/python/bin/python3 -m pip install -r requirements.txt
-          cp -R *.py *.html *.js *.json toolkit skills_default $B/Resources/neo/
+          echo "{\"repo\": \"$GITHUB_REPOSITORY\"}" > update_source.json
+          cp -R *.py *.html *.js *.json VERSION requirements.txt toolkit skills_default $B/Resources/neo/
           mkdir -p $B/Resources/neo/toolkit/fonts
           for f in Regular Bold; do curl -sSL -o "$B/Resources/neo/toolkit/fonts/NanumGothic-$f.ttf" "https://raw.githubusercontent.com/google/fonts/main/ofl/nanumgothic/NanumGothic-$f.ttf"; done
           python3 -m pip install pillow
@@ -75,7 +77,7 @@ jobs:
           sed "s/__VERSION__/$VER/" app/Info.plist > $B/Info.plist
           codesign --force --deep -s - build/NEO.app
           ditto -c -k --keepParent build/NEO.app NEO-mac-${{ matrix.label }}.zip
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v5
         with:
           name: NEO-mac-${{ matrix.label }}
           path: NEO-mac-${{ matrix.label }}.zip
@@ -83,3 +85,27 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           files: NEO-mac-${{ matrix.label }}.zip
+
+  # 자동 업데이트용 코드 묶음 — 설치된 앱이 이것만 받아 새 버전으로 바꾼다 (파이썬·글꼴 제외)
+  update:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: 코드 묶음 만들기
+        run: |
+          set -e
+          mkdir -p pkg
+          echo "{\"repo\": \"$GITHUB_REPOSITORY\"}" > update_source.json
+          cp -R *.py *.html *.js *.json VERSION requirements.txt toolkit skills_default pkg/
+          cd pkg && zip -qr ../neo-update.zip . && cd ..
+          sha256sum neo-update.zip | cut -d' ' -f1 > neo-update.zip.sha256
+          python3 -c "import json;d=json.load(open('whatsnew.json'));print('## 업데이트 내용\n'+'\n'.join('- '+n for n in d['notes']))" > RELEASE_BODY.md 2>/dev/null || echo "NEO 업데이트" > RELEASE_BODY.md
+      - uses: actions/upload-artifact@v5
+        with: { name: neo-update, path: "neo-update.zip*" }
+      - if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            neo-update.zip
+            neo-update.zip.sha256
+          body_path: RELEASE_BODY.md

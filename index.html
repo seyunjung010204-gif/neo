@@ -241,11 +241,27 @@ body.native .app.collapsed .toolbar{padding-left:84px}
 .home::before{content:"";position:absolute;inset:-12vh -30vw auto -30vw;height:62vh;z-index:-1;pointer-events:none;
   background:radial-gradient(40% 50% at 30% 40%,rgba(94,92,230,.16),transparent 70%),radial-gradient(35% 45% at 70% 30%,rgba(191,90,242,.13),transparent 70%),
   radial-gradient(30% 40% at 55% 70%,rgba(64,200,224,.10),transparent 70%);filter:blur(10px)}
-.neo-orb{width:64px;height:64px;border-radius:50%;margin:0 0 18px;position:relative;
-  background:radial-gradient(circle at 32% 28%,#fff 0,rgba(255,255,255,.0) 34%),conic-gradient(from 210deg,var(--neo1),var(--neo2),#FF6FB5,var(--neo3),var(--neo1));
-  box-shadow:0 10px 30px rgba(94,92,230,.35),inset 0 -6px 14px rgba(0,0,0,.12);animation:orb 9s linear infinite}
-.neo-orb::after{content:"";position:absolute;inset:-6px;border-radius:50%;background:inherit;filter:blur(16px);opacity:.45;z-index:-1}
-@keyframes orb{to{filter:hue-rotate(360deg)}}
+/* NEO 구슬 — 반투명 유리 속에서 빛 안개가 천천히 소용돌이치는 신비한 구 */
+.neo-orb{width:64px;height:64px;border-radius:50%;margin:0 0 18px;position:relative;overflow:hidden;isolation:isolate;
+  background:radial-gradient(circle at 50% 55%,rgba(150,140,255,.10),rgba(120,110,255,.22) 62%,rgba(190,170,255,.42) 100%);
+  backdrop-filter:blur(6px) saturate(1.4);-webkit-backdrop-filter:blur(6px) saturate(1.4);
+  box-shadow:inset 0 0 0 1px rgba(255,255,255,.55),inset 0 -8px 18px rgba(120,90,255,.30),inset 0 6px 14px rgba(255,255,255,.35),
+    0 0 26px rgba(124,110,255,.40),0 0 64px rgba(255,111,181,.18);animation:orbBreath 5.5s ease-in-out infinite}
+.neo-orb i,.neo-orb i::after{position:absolute;border-radius:50%;pointer-events:none}
+.neo-orb i{inset:-28%;background:conic-gradient(from 0deg,rgba(94,92,230,0) 0deg,rgba(124,108,255,.85) 70deg,rgba(255,111,181,.55) 150deg,rgba(94,92,230,0) 200deg,rgba(64,200,224,.65) 280deg,rgba(94,92,230,0) 360deg);
+  filter:blur(9px);opacity:.78;mix-blend-mode:screen;animation:orbSpin 14s linear infinite}
+.neo-orb i::after{content:"";inset:22%;background:conic-gradient(from 180deg,rgba(255,255,255,0),rgba(200,190,255,.75),rgba(255,255,255,0) 120deg,rgba(255,160,220,.5) 220deg,rgba(255,255,255,0));
+  filter:blur(6px);animation:orbSpin 9s linear infinite reverse}
+.neo-orb b{position:absolute;inset:0;border-radius:50%;pointer-events:none;
+  background:radial-gradient(38% 26% at 34% 24%,rgba(255,255,255,.95),rgba(255,255,255,0) 70%),
+    radial-gradient(60% 22% at 50% 92%,rgba(255,255,255,.35),rgba(255,255,255,0) 70%),
+    radial-gradient(2px 2px at 68% 38%,#fff,transparent),radial-gradient(1.5px 1.5px at 30% 64%,#fff,transparent),radial-gradient(1.2px 1.2px at 58% 72%,#fff,transparent)}
+.neo-orb b::after{content:"";position:absolute;inset:0;border-radius:50%;background:radial-gradient(2.4px 2.4px at 64% 30%,#fff,transparent),radial-gradient(1.8px 1.8px at 40% 48%,rgba(255,255,255,.9),transparent);animation:orbTwinkle 3.4s ease-in-out infinite}
+@keyframes orbSpin{to{transform:rotate(360deg)}}
+@keyframes orbBreath{0%,100%{transform:scale(1);box-shadow:inset 0 0 0 1px rgba(255,255,255,.55),inset 0 -8px 18px rgba(120,90,255,.30),inset 0 6px 14px rgba(255,255,255,.35),0 0 26px rgba(124,110,255,.40),0 0 64px rgba(255,111,181,.18)}
+  50%{transform:scale(1.035);box-shadow:inset 0 0 0 1px rgba(255,255,255,.7),inset 0 -8px 20px rgba(120,90,255,.38),inset 0 6px 14px rgba(255,255,255,.4),0 0 36px rgba(124,110,255,.55),0 0 90px rgba(64,200,224,.22)}}
+@keyframes orbTwinkle{0%,100%{opacity:.15}50%{opacity:1}}
+@media (prefers-reduced-motion: reduce){.neo-orb,.neo-orb i,.neo-orb i::after,.neo-orb b::after{animation:none}}
 .hello{font:600 15px/1.2 -apple-system,"SF Pro Text",sans-serif;color:var(--accent);margin:0 0 6px;letter-spacing:-.005em}
 .date{font-weight:750;letter-spacing:-.03em}
 .composer{border-radius:24px;transition:box-shadow .25s}
@@ -308,6 +324,16 @@ a.maplink.gg .mpin{background:#4285F4}
 .cm-chip{display:inline-flex;align-items:center;gap:5px;font-size:12px;color:var(--text2,#6e6e73);padding:3px 7px;border-radius:8px;white-space:nowrap}
 .cm-chip:hover{background:var(--fill2);color:var(--text)}
 .cm-chip i{display:inline-grid;place-items:center;width:15px;height:15px;border-radius:4px;color:#fff;font:700 9px/1 -apple-system,sans-serif;font-style:normal}
+.cm-nexus{display:inline-flex;align-items:center;gap:7px;padding:3px 8px 3px 6px;border-radius:9px;font-size:12px;color:var(--text2,#6e6e73)}
+.cm-nexus:hover{background:var(--fill2);color:var(--text)}.cm-nexus .cm-lab{margin-right:0}.cm-nexus .car{font-size:9px;opacity:.6}
+.cm-stack{display:inline-flex}.cm-stack i{display:inline-grid;place-items:center;width:16px;height:16px;border-radius:50%;color:#fff;font:700 8.5px/1 -apple-system,sans-serif;font-style:normal;box-shadow:0 0 0 1.5px var(--bg,#fff)}
+.cm-stack i+i{margin-left:-4px}
+.localmenu.nxmenu{width:420px;max-width:calc(100vw - 16px);padding:8px}
+.nx-row{display:grid;grid-template-columns:86px minmax(0,1fr) 104px;gap:6px;align-items:center;padding:5px 6px;border-radius:9px}
+.nx-row:hover{background:var(--fill2)}
+.nx-who{display:flex;align-items:center;gap:6px;font-size:12.5px;min-width:0}.nx-who b{font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.nx-who i{display:inline-grid;place-items:center;width:18px;height:18px;border-radius:5px;color:#fff;font:700 9.5px/1 -apple-system,sans-serif;font-style:normal;flex:none}
+.nx-sel{height:28px;border-radius:7px;border:.5px solid var(--line,rgba(0,0,0,.18));background:var(--fill2);color:var(--text);font-size:12px;padding:0 4px;min-width:0;width:100%}
 .cm-chip em{font-style:normal}.cm-chip .cm-sep{opacity:.5}.cm-chip .car{font-size:9px;opacity:.6}
 .metamenu{width:250px}
 .metamenu .mm-m{padding:6px 10px}
@@ -364,8 +390,7 @@ pre.diff .dc{color:#7a6ff0}pre.diff .dh{color:var(--text2,#888)}pre.diff .df{fon
 #splash .sp-fill{position:absolute;inset:0;background:var(--grad);display:grid;place-items:center;clip-path:circle(150% at 50% 30%)}
 #splash .sp-word{font:800 clamp(48px,11vw,120px)/1 -apple-system,"SF Pro Display",sans-serif;letter-spacing:.18em;color:#fff;text-shadow:0 8px 40px rgba(0,0,0,.18)}
 #gate{position:fixed;inset:0;z-index:9000;background:var(--bg);overflow:auto;display:flex;flex-direction:column;align-items:center;padding:calc(30vh - 32px) 16px 40px}
-#gate .g-orb{width:64px;height:64px;border-radius:50%;background:var(--grad);flex:none;position:relative;animation:gdrop 2.6s ease-in-out infinite}
-#gate .g-orb::after{content:"";position:absolute;inset:-6px;border-radius:50%;background:inherit;filter:blur(16px);opacity:.45;z-index:-1}
+#gate .g-orb{flex:none;margin:0;animation:gdrop 2.6s ease-in-out infinite}
 @keyframes gdrop{0%,100%{border-radius:50%;transform:scale(1)}40%{border-radius:47% 53% 52% 48%/52% 46% 54% 48%;transform:scale(1.03)}70%{border-radius:52% 48% 46% 54%/48% 54% 46% 52%;transform:scale(.985)}}
 @media (prefers-reduced-motion: reduce){#gate .g-orb{animation:none}}
 #gate .g-card{width:min(520px,100%);margin-top:22px;text-align:left}
@@ -373,10 +398,10 @@ pre.diff .dc{color:#7a6ff0}pre.diff .dh{color:var(--text2,#888)}pre.diff .df{fon
 #gate .g-sub{color:var(--text2,#777);font-size:14px;line-height:1.55;margin:0 0 16px;text-align:center}
 #gate .g-hint{color:var(--text2,#888);font-size:12px;line-height:1.5;margin:10px 0 0}
 #gate .g-note{background:var(--accent-soft);border-radius:10px;padding:10px 12px;font-size:13px;margin-bottom:12px;display:flex;align-items:center;gap:8px;justify-content:space-between}
-#gate .g-btn{height:38px;border-radius:10px;padding:0 16px;font-size:14px;font-weight:600;background:var(--fill2);color:var(--text);display:inline-flex;align-items:center;justify-content:center;gap:8px;width:100%;margin-top:8px}
-#gate .g-btn.pri{background:var(--grad);color:#fff}
-#gate .g-btn.sm{height:30px;width:auto;font-size:12.5px;margin:0;padding:0 12px;white-space:nowrap}
-#gate .g-btn:disabled{opacity:.45}
+#gate .g-btn,.nm .g-btn{height:38px;border-radius:10px;padding:0 16px;font-size:14px;font-weight:600;background:var(--fill2);color:var(--text);display:inline-flex;align-items:center;justify-content:center;gap:8px;width:100%;margin-top:8px}
+#gate .g-btn.pri,.nm .g-btn.pri{background:var(--grad);color:#fff}
+#gate .g-btn.sm,.nm .g-btn.sm{height:30px;width:auto;font-size:12.5px;margin:0;padding:0 12px;white-space:nowrap}
+#gate .g-btn:disabled,.nm .g-btn:disabled{opacity:.45}
 #gate .g-social{display:grid;grid-template-columns:1fr 1fr;gap:8px}
 #gate .g-g{color:#4285F4;font-weight:800}#gate .g-n{background:#03C75A;color:#fff;border-radius:4px;padding:0 5px;font-size:12px}
 #gate .g-or{display:flex;align-items:center;gap:10px;color:var(--text2,#999);font-size:12px;margin:16px 0 8px}
@@ -431,6 +456,7 @@ pre.diff .dc{color:#7a6ff0}pre.diff .dh{color:var(--text2,#888)}pre.diff .df{fon
   <symbol id="i-file" viewBox="0 0 24 24"><path d="M4 7a2 2 0 0 1 2-2h4l2 2h6a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2Z"/></symbol>
   <symbol id="i-focus" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3"/></symbol>
   <symbol id="i-mode" viewBox="0 0 24 24"><path d="M4 6h16M4 12h10M4 18h6"/></symbol>
+  <symbol id="i-bug" viewBox="0 0 24 24"><path d="M21 12a8.5 8.5 0 0 1-12.6 7.4L4 20.5l1.1-4.2A8.5 8.5 0 1 1 21 12Z"/><path d="M12.5 8v4.5M12.5 15.8v.2"/></symbol>
   <symbol id="i-gear" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1Z"/></symbol>
   <symbol id="i-copy" viewBox="0 0 24 24"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h8"/></symbol>
   <symbol id="i-redo" viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.3-5.7L20 8.6"/><path d="M20 3v5.6h-5.6"/></symbol>
@@ -451,6 +477,7 @@ pre.diff .dc{color:#7a6ff0}pre.diff .dh{color:var(--text2,#888)}pre.diff .df{fon
     <div class="convs" id="convs"></div>
     <div class="side-foot">
       <span class="led" id="led"></span><span class="grow" id="status">확인 중…</span>
+      <button class="tb-btn" id="fbBtn" title="버그·개선 제보"><svg class="i"><use href="#i-bug"/></svg></button>
       <button class="tb-btn" id="setBtn" title="설정"><svg class="i"><use href="#i-gear"/></svg></button>
     </div>
   </aside>
@@ -498,14 +525,14 @@ pre.diff .dc{color:#7a6ff0}pre.diff .dh{color:var(--text2,#888)}pre.diff .df{fon
   <div class="opt ai-row"><span class="ai-name">Liner</span><select id="mdl_liner" class="msel" aria-label="Liner 모델"></select><select id="eff_liner" class="msel" aria-label="Liner 사고 정도"></select></div>
   <div class="opt" style="display:none"><span>쉬운 질문도 항상 Nexus 회의</span><input type="checkbox" id="alwaysMeet" class="sw"></div>
   <div class="opt"><span>인터넷이 있어도 로컬로만 쓰기</span><input type="checkbox" id="forceOff" class="sw"></div>
-  <div class="opt"><span>GitHub<br><small id="ghHint" style="color:var(--text2,#888);font-size:12px">확인 중…</small></span><button class="msel" id="ghCheck" style="width:auto;padding:0 10px">다시 확인</button></div>
-  <div class="opt"><span>Vercel 토큰<br><small style="color:var(--text2,#888);font-size:12px">웹사이트 공개용 · vercel.com → Settings → Tokens</small></span><input id="vcTok" type="password" placeholder="입력 안 됨" autocomplete="off" style="width:170px;height:28px;border-radius:7px;border:.5px solid var(--line,rgba(0,0,0,.2));padding:0 8px;background:var(--fill2);color:var(--text);font-size:13px"></div>
-  <div class="opt"><span>TMAP 앱 키 (대중교통)<br><small id="tmHint" style="color:var(--text2,#888);font-size:12px">버스·지하철 길찾기 · SK Open API</small></span><input id="tmKey" type="password" placeholder="입력 안 됨" autocomplete="off" style="width:170px;height:28px;border-radius:7px;border:.5px solid var(--line,rgba(0,0,0,.2));padding:0 8px;background:var(--fill2);color:var(--text);font-size:13px"></div>
-  <div class="opt"><span>TMAP 하루 한도<br><small style="color:var(--text2,#888);font-size:12px">넘으면 자동으로 멈추고 네이버 지도 버튼으로 대신해요</small></span><input id="tmDaily" type="number" min="1" max="1000" style="width:80px;height:28px;border-radius:7px;border:.5px solid var(--line,rgba(0,0,0,.2));padding:0 8px;background:var(--fill2);color:var(--text);font-size:13px"></div>
-  <div class="opt"><span>네이버 검색 Client ID<br><small style="color:var(--text2,#888);font-size:12px">음식점·장소 이름 검색 · NAVER API HUB</small></span><input id="nsId" placeholder="입력 안 됨" autocomplete="off" spellcheck="false" style="width:170px;height:28px;border-radius:7px;border:.5px solid var(--line,rgba(0,0,0,.2));padding:0 8px;background:var(--fill2);color:var(--text);font-size:13px"></div>
-  <div class="opt"><span>네이버 검색 Client Secret<br><small style="color:var(--text2,#888);font-size:12px">이 맥에만 저장</small></span><input id="nsSec" type="password" placeholder="입력 안 됨" autocomplete="off" style="width:170px;height:28px;border-radius:7px;border:.5px solid var(--line,rgba(0,0,0,.2));padding:0 8px;background:var(--fill2);color:var(--text);font-size:13px"></div>
-  <div class="opt"><span>네이버 지도 Client ID<br><small style="color:var(--text2,#888);font-size:12px">답변 속 지도용 · 네이버 클라우드에서 발급</small></span><input id="nvId" placeholder="입력 안 됨" autocomplete="off" spellcheck="false" style="width:170px;height:28px;border-radius:7px;border:.5px solid var(--line,rgba(0,0,0,.2));padding:0 8px;background:var(--fill2);color:var(--text);font-size:13px"></div>
-  <div class="opt"><span>네이버 지도 Client Secret<br><small style="color:var(--text2,#888);font-size:12px">주소로 정확한 핀 위치 찾기용 · 이 맥에만 저장</small></span><input id="nvSec" type="password" placeholder="입력 안 됨" autocomplete="off" style="width:170px;height:28px;border-radius:7px;border:.5px solid var(--line,rgba(0,0,0,.2));padding:0 8px;background:var(--fill2);color:var(--text);font-size:13px"></div>
+  <div class="opt admin-only"><span>GitHub<br><small id="ghHint" style="color:var(--text2,#888);font-size:12px">확인 중…</small></span><button class="msel" id="ghCheck" style="width:auto;padding:0 10px">다시 확인</button></div>
+  <div class="opt admin-only"><span>Vercel 토큰<br><small style="color:var(--text2,#888);font-size:12px">웹사이트 공개용 · vercel.com → Settings → Tokens</small></span><input id="vcTok" type="password" placeholder="입력 안 됨" autocomplete="off" style="width:170px;height:28px;border-radius:7px;border:.5px solid var(--line,rgba(0,0,0,.2));padding:0 8px;background:var(--fill2);color:var(--text);font-size:13px"></div>
+  <div class="opt admin-only"><span>TMAP 앱 키 (대중교통)<br><small id="tmHint" style="color:var(--text2,#888);font-size:12px">버스·지하철 길찾기 · SK Open API</small></span><input id="tmKey" type="password" placeholder="입력 안 됨" autocomplete="off" style="width:170px;height:28px;border-radius:7px;border:.5px solid var(--line,rgba(0,0,0,.2));padding:0 8px;background:var(--fill2);color:var(--text);font-size:13px"></div>
+  <div class="opt admin-only"><span>TMAP 하루 한도<br><small style="color:var(--text2,#888);font-size:12px">넘으면 자동으로 멈추고 네이버 지도 버튼으로 대신해요</small></span><input id="tmDaily" type="number" min="1" max="1000" style="width:80px;height:28px;border-radius:7px;border:.5px solid var(--line,rgba(0,0,0,.2));padding:0 8px;background:var(--fill2);color:var(--text);font-size:13px"></div>
+  <div class="opt admin-only"><span>네이버 검색 Client ID<br><small style="color:var(--text2,#888);font-size:12px">음식점·장소 이름 검색 · NAVER API HUB</small></span><input id="nsId" placeholder="입력 안 됨" autocomplete="off" spellcheck="false" style="width:170px;height:28px;border-radius:7px;border:.5px solid var(--line,rgba(0,0,0,.2));padding:0 8px;background:var(--fill2);color:var(--text);font-size:13px"></div>
+  <div class="opt admin-only"><span>네이버 검색 Client Secret<br><small style="color:var(--text2,#888);font-size:12px">이 맥에만 저장</small></span><input id="nsSec" type="password" placeholder="입력 안 됨" autocomplete="off" style="width:170px;height:28px;border-radius:7px;border:.5px solid var(--line,rgba(0,0,0,.2));padding:0 8px;background:var(--fill2);color:var(--text);font-size:13px"></div>
+  <div class="opt admin-only"><span>네이버 지도 Client ID<br><small style="color:var(--text2,#888);font-size:12px">답변 속 지도용 · 네이버 클라우드에서 발급</small></span><input id="nvId" placeholder="입력 안 됨" autocomplete="off" spellcheck="false" style="width:170px;height:28px;border-radius:7px;border:.5px solid var(--line,rgba(0,0,0,.2));padding:0 8px;background:var(--fill2);color:var(--text);font-size:13px"></div>
+  <div class="opt admin-only"><span>네이버 지도 Client Secret<br><small style="color:var(--text2,#888);font-size:12px">주소로 정확한 핀 위치 찾기용 · 이 맥에만 저장</small></span><input id="nvSec" type="password" placeholder="입력 안 됨" autocomplete="off" style="width:170px;height:28px;border-radius:7px;border:.5px solid var(--line,rgba(0,0,0,.2));padding:0 8px;background:var(--fill2);color:var(--text);font-size:13px"></div>
   <div class="opt"><span>내 위치<br><small style="color:var(--text2,#888);font-size:12px">비워두면 자동 · 다른 곳 기준으로 볼 때만 입력</small></span><input id="cityIn" placeholder="자동" style="width:170px;height:28px;border-radius:7px;border:.5px solid var(--line,rgba(0,0,0,.2));padding:0 8px;background:var(--fill2);color:var(--text);font-size:13px"></div>
   <h3 style="margin-top:18px">데이터 이동</h3>
   <div class="opt"><span>전체 백업 (대화·메모리·스킬)</span><button class="pbtn" id="expBtn">내보내기</button></div>
@@ -797,7 +824,7 @@ function render(){
     const lede = kind==='code' ? (folder?'이 폴더에서 무엇을 만들거나 고칠까요?':'작업할 프로젝트 폴더를 고르고, 무엇을 할지 적어 주세요.')
       : h<6?'조용한 새벽이에요.': h<12?'좋은 아침이에요. 오늘은 무엇부터 할까요?': h<18?'오후에 정리할 게 있나요?':'오늘 하루를 정리해 볼까요?';
     view.innerHTML=kind==='code' ? `<h1 class="date">Source</h1><p class="lede">${lede}</p>`
-      : `<div class="neo-orb"></div><p class="hello">안녕하세요${window.NEO_ME&&NEO_ME.name?', '+esc(NEO_ME.name)+'님':''}, ${esc(yeyo(window.NEO_NAME||'Neo'))}${NET.online?' · 온라인':' · 오프라인'}</p><h1 class="date">${now.toLocaleDateString('ko-KR',{month:'long',day:'numeric',weekday:'long'})}</h1><p class="lede">${lede}</p>`;
+      : `<div class="neo-orb"><i></i><b></b></div><p class="hello">안녕하세요${window.NEO_ME&&NEO_ME.name?', '+esc(NEO_ME.name)+'님':''}, ${esc(yeyo(window.NEO_NAME||'Neo'))}${NET.online?' · 온라인':' · 오프라인'}</p><h1 class="date">${now.toLocaleDateString('ko-KR',{month:'long',day:'numeric',weekday:'long'})}</h1><p class="lede">${lede}</p>`;
     composer.ta.placeholder = kind==='code' ? '예: 이 프로젝트 구조 설명해줘 / 로그인 버그 고쳐줘 / 테스트 추가해줘' : 'NEO에게 무엇이든 물어보세요';
     view.appendChild(composer); drawMeta();
     const q=document.createElement('div'); q.className='quick';
@@ -917,6 +944,10 @@ function submit(){
   render(); generate();
 }
 function stop(){ if(ctrl) ctrl.abort(); }
+// 다른 화면(제보 탭 등)에서 Nexus 작업을 새 대화로 시작
+window.NEO_startTask=(text,f,k)=>{ if(busy){ toast('지금 작업이 끝난 뒤에 다시 눌러 주세요'); return false; }
+  newChat(); setKind(k||'code',true); setFolder(f||''); if(hasModel('cloud:meeting')) setModel('cloud:meeting',true);
+  composer.ta.value=text; submit(); return true; };
 function setBusy(b){ busy=b; refreshSend(); }
 async function generate(){
   if(!model){ toast('설치된 엔진이 없어요'); return; }
@@ -1131,7 +1162,11 @@ function drawMeta(){ if(!composer) return; const box=composer.querySelector('.cm
   const who = model==='cloud:meeting' ? ['claude','codex','gemini','liner'].filter(k=>NET.agents&&NET.agents[k]) : (isCloud(model)?[model.slice(6)]:[]);
   if(!who.length||!CSET||!CSET.current){ box.innerHTML=''; box.style.display='none'; return; }
   box.style.display='';
-  box.innerHTML=(model==='cloud:meeting'?'<span class="cm-lab">Nexus</span>':'')+who.map(k=>{ const m=CSET.current[k], e=(CSET.effort_current||{})[k]||'auto';
+  if(model==='cloud:meeting'){   // Nexus: 한 줄 요약 버튼 → 누르면 팀 전체를 고르는 드롭다운
+    box.innerHTML=`<button class="cm-nexus" title="Nexus 팀의 모델·사고 수준 고르기"><span class="cm-lab">Nexus</span><span class="cm-stack">${who.map(k=>`<i style="background:${AIW[k].c}">${AIW[k].i}</i>`).join('')}</span><span class="cm-cnt">${who.length}개 AI 함께</span><span class="car">▾</span></button>`;
+    box.querySelector('.cm-nexus').onclick=ev=>{ ev.stopPropagation(); openNexusMenu(ev.currentTarget,who); };
+    return; }
+  box.innerHTML=who.map(k=>{ const m=CSET.current[k], e=(CSET.effort_current||{})[k]||'auto';
     return `<button class="cm-chip" data-k="${k}" title="${AIW[k].n} 모델·사고 수준 바꾸기"><i style="background:${AIW[k].c}">${AIW[k].i}</i>${esc(shortModel(k,m))}<span class="cm-sep">·</span><em>${esc(effName(k,m,e))}</em><span class="car">▾</span></button>`; }).join('');
   box.querySelectorAll('.cm-chip').forEach(b=>b.onclick=ev=>{ ev.stopPropagation(); openMetaMenu(b,b.dataset.k); }); }
 function openMetaMenu(btn,k){ let m=$('#metaMenu'); if(m){ const same=m.dataset.k===k; m.remove(); if(same) return; }
@@ -1152,6 +1187,33 @@ function openMetaMenu(btn,k){ let m=$('#metaMenu'); if(m){ const same=m.dataset.
   draw(); document.body.appendChild(m);
   const r=btn.getBoundingClientRect(), h=m.offsetHeight; m.style.left=Math.max(8,Math.min(window.innerWidth-260,r.left))+'px';
   m.style.top=(r.top-h-8>8 ? r.top-h-8 : r.bottom+6)+'px';
+  setTimeout(()=>document.addEventListener('click',function hd(ev){ if(!m.contains(ev.target)){ m.remove(); document.removeEventListener('click',hd); } }),0); }
+
+async function setAIModel(k,v){ if(v===CSET.current[k]) return;
+  const mods=Object.assign({},CSET.models||{}); mods[k]=v; CSET.models=mods; CSET.current=Object.assign({},CSET.current,{[k]:v}); drawMeta();
+  await api('/api/settings',{method:'POST',body:JSON.stringify({models:mods})});
+  let e=(CSET.effort_current||{})[k]||'auto'; const ids=(((CSET.effort_choices||{})[k]||{})[v]||[]).map(x=>x[0]);
+  if(!ids.includes(e)){ const pool=ids.filter(i=>i!=='auto'); e=EORD.includes(e)&&pool.length?pool.reduce((a,c)=>Math.abs(EORD.indexOf(c)-EORD.indexOf(e))<Math.abs(EORD.indexOf(a)-EORD.indexOf(e))?c:a):'auto';
+    const ef=Object.assign({},CSET.effort||{}); ef[k]=e; await api('/api/settings',{method:'POST',body:JSON.stringify({effort:ef})}); }
+  await refreshCSet(); toast(AIW[k].n+' 모델: '+shortModel(k,v)); }
+async function setAIEffort(k,v,label){ const ef=Object.assign({},CSET.effort||{}); ef[k]=v;
+  CSET.effort=ef; CSET.effort_current=Object.assign({},CSET.effort_current,{[k]:v}); drawMeta(); toast(AIW[k].n+' 사고 수준: '+label);
+  await api('/api/settings',{method:'POST',body:JSON.stringify({effort:ef})}); }
+function openNexusMenu(btn,who){ let m=$('#metaMenu'); if(m){ const same=m.dataset.k==='nexus'; m.remove(); if(same) return; }
+  m=document.createElement('div'); m.id='metaMenu'; m.className='localmenu metamenu nxmenu'; m.dataset.k='nexus';
+  const draw=()=>{ m.innerHTML='<div class="lmh">Nexus 팀 · 모두 함께 일해요</div>'+who.map(k=>{ const cur=CSET.current[k], eff=(CSET.effort_current||{})[k]||'auto', lv=((CSET.effort_choices||{})[k]||{})[cur]||[];
+      return `<div class="nx-row" data-k="${k}"><div class="nx-who"><i style="background:${AIW[k].c}">${AIW[k].i}</i><b>${AIW[k].n}</b></div>
+        <select class="nx-sel nx-m" aria-label="${AIW[k].n} 모델">${(CSET.choices[k]||[]).map(([id,lab])=>`<option value="${esc(id)}" ${id===cur?'selected':''}>${esc(lab)}</option>`).join('')}</select>
+        <select class="nx-sel nx-e" aria-label="${AIW[k].n} 사고 수준">${lv.map(([id,lab])=>`<option value="${esc(id)}" ${id===eff?'selected':''}>${esc(lab)}</option>`).join('')}</select></div>`; }).join('')
+      +'<div class="mm-foot">사고 수준이 높을수록 깊게 생각하지만 느리고 사용량을 더 써요 · AI 추가·삭제는 설정에서</div>';
+    m.querySelectorAll('.nx-row').forEach(r=>{ const k=r.dataset.k;
+      r.querySelector('.nx-m').onchange=async e=>{ await setAIModel(k,e.target.value); draw(); };
+      r.querySelector('.nx-e').onchange=e=>setAIEffort(k,e.target.value,e.target.selectedOptions[0].textContent); });
+    m.onclick=ev=>ev.stopPropagation(); };
+  draw(); document.body.appendChild(m);
+  const r=btn.getBoundingClientRect(), h=m.offsetHeight; m.style.left=Math.max(8,Math.min(window.innerWidth-m.offsetWidth-8,r.left))+'px';
+  m.style.top=(r.top-h-8>8 ? r.top-h-8 : r.bottom+6)+'px';
+  m.animate([{opacity:0,transform:'translateY(6px)'},{opacity:1,transform:'none'}],{duration:180,easing:'ease-out'});
   setTimeout(()=>document.addEventListener('click',function hd(ev){ if(!m.contains(ev.target)){ m.remove(); document.removeEventListener('click',hd); } }),0); }
 
 // ---------------------------------------------------------------- 체크포인트 · 변경 보기 · 미리보기 (Cursor·Replit 방식)

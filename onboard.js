@@ -39,7 +39,7 @@ function splash(){ return new Promise(res0=>{ let done=false; const res=v=>{ if(
 /* ---------------- 게이트 (로그인·처음 설정) ---------------- */
 let gate=null;
 function openGate(){ if(gate) return gate; gate=document.createElement('div'); gate.id='gate';
-  gate.innerHTML='<div class="g-orb"></div><div class="g-card"></div>'; document.body.appendChild(gate); return gate; }
+  gate.innerHTML='<div class="g-orb neo-orb"><i></i><b></b></div><div class="g-card"></div>'; document.body.appendChild(gate); return gate; }
 function card(html){ const c=openGate().querySelector('.g-card'); c.innerHTML=html; c.animate([{opacity:0,transform:'translateY(10px)'},{opacity:1,transform:'none'}],{duration:280,easing:'ease-out'}); return c; }
 function closeGate(){ if(!gate) return; const g=gate; gate=null; g.animate([{opacity:1},{opacity:0}],{duration:260}).onfinish=()=>g.remove(); }
 function err(c,msg){ const e=c.querySelector('.g-err'); if(e){ e.textContent=msg||''; e.hidden=!msg; } }
@@ -227,7 +227,7 @@ async function localView(dots, opts){
 function stopPoll(){ if(window.__wp){ clearInterval(window.__wp); window.__wp=null; } }
 function toast2(m){ if(window.toast) window.toast(m); }
 function done(){ stopPoll(); finish(); }
-function finish(){ closeGate(); applyNames(); if(window.netCheck) window.netCheck(); if(window.render) try{ window.render(); }catch(e){} }
+function finish(){ closeGate(); applyNames(); setTimeout(whatsNew,500); if(window.netCheck) window.netCheck(); if(window.render) try{ window.render(); }catch(e){} }
 
 function applyNames(){ const wm=document.querySelector('.wordmark'); if(wm) wm.textContent=NEO_NAME.toUpperCase(); document.title=NEO_NAME; }
 window.NEO_applyNames=applyNames;
@@ -237,7 +237,7 @@ async function settingsBlock(){
   const panel=$('#setSheet .panel'); if(!panel) return;
   let box=$('#acctBox'); if(!box){ box=document.createElement('div'); box.id='acctBox'; panel.querySelector('h3').after(box); }
   const [me,st]=await Promise.all([J('/api/auth/me').catch(()=>({})),J('/api/ai/status').catch(()=>null)]);
-  NEO_ME=me.user||null;
+  NEO_ME=me.user||null; setAdmin(me);
   const leadCur=(st&&st.lead&&st.lead.all)||'auto';
   box.innerHTML=`
     <div class="opt"><span>계정<br><small class="sub2">${NEO_ME?esc(NEO_ME.name)+' · '+esc(NEO_ME.email||NEO_ME.provider):'로그인 안 함 (이 컴퓨터에서만)'}</small></span>
@@ -246,6 +246,7 @@ async function settingsBlock(){
     <div class="opt"><span>AI 이름<br><small class="sub2">기본은 Neo · 원하는 이름으로 불러요</small></span><input id="acAName" class="sinput" value="${esc(NEO_NAME)}" maxlength="20"></div>
     <div class="opt"><span>함께 일하는 AI<br><small class="sub2">${st?st.ais.map(a=>esc((st.catalog.find(x=>x.id===a)||{}).name||a)+((st.status[a]||{}).ready?'':' (연결 필요)')).join(' · ')||'없음':''}</small></span><button class="pbtn" id="acManage">추가·삭제·로그인…</button></div>
     <div class="opt"><span>메인 담당 AI<br><small class="sub2">PPT·보고서·논문·코딩에서 파일을 만드는 AI</small></span><select id="acLead" class="msel" style="width:150px"><option value="auto">자동 (${st?esc((st.catalog.find(a=>a.id===st.lead_auto.code)||{}).name||''):''})</option>${st?st.ais.filter(a=>a!=='liner'&&(st.status[a]||{}).ready).map(a=>`<option value="${a}" ${leadCur===a?'selected':''}>${esc(st.catalog.find(x=>x.id===a).name)}</option>`).join(''):''}</select></div>
+    <div class="opt"><span>할루시네이션 억제<br><small class="sub2">AI들이 서로의 답에서 사실·숫자·출처를 교차 검증하고 틀린 내용을 고쳐요 (조금 느려져요)</small></span><input type="checkbox" id="acFact" class="sw" ${!st||st.fact_check!==false?'checked':''}></div>
     <div class="opt"><span>에이전트가 브라우저도 다루기<br><small class="sub2">Claude in Chrome 확장이 있으면, 작업 중 브라우저를 직접 열고 확인해요</small></span><input type="checkbox" id="acBrowser" class="sw" ${st&&st.agent_browser?'checked':''}></div>
     <div class="opt"><span>로컬 AI<br><small class="sub2">인터넷 없이 쓰는 모델 내려받기·자동 설정</small></span><button class="pbtn" id="acLocal">설정…</button></div>`;
   const on=(id,ev,fn)=>{ const e=$('#'+id); if(e) e[ev]=fn; };
@@ -256,6 +257,7 @@ async function settingsBlock(){
   on('acAName','onchange',async e=>{ const v=e.target.value.trim()||'Neo'; await P('/api/ai/prefs',{assistant_name:v}); NEO_NAME=v; ls.set('neo_aname',v); applyNames(); toast2('이제 '+yeyo(v).replace(/(예요|이에요)$/,'')+'(이)라고 불러요'); if(window.render) try{window.render()}catch(e){} });
   on('acManage','onclick',async()=>{ $('#setSheet').classList.remove('show'); const s=await J('/api/ai/status'); W.sel=new Set(s.ais); wizard(1,s,{manage:true}); });
   on('acLead','onchange',async e=>{ await P('/api/ai/lead',{task:'all',who:e.target.value==='auto'?null:e.target.value}); toast2('메인 담당을 바꿨어요'); });
+  on('acFact','onchange',async e=>{ if(!e.target.checked && !confirm('끄면 AI끼리 사실 검증을 하지 않아 답이 빨라지지만, 틀린 내용이 섞일 수 있어요. 끌까요?')){ e.target.checked=true; return; } await P('/api/ai/prefs',{fact_check:e.target.checked}); toast2(e.target.checked?'할루시네이션 억제 켬':'할루시네이션 억제 끔'); });
   on('acBrowser','onchange',async e=>{ await P('/api/ai/prefs',{agent_browser:e.target.checked}); toast2(e.target.checked?'브라우저 작업 켬':'브라우저 작업 끔'); });
   on('acLocal','onclick',()=>{ $('#setSheet').classList.remove('show'); openGate(); localView('',{manage:true}); });
   // 고르지 않은 AI의 모델 줄은 숨긴다
@@ -263,12 +265,162 @@ async function settingsBlock(){
 }
 window.NEO_settingsBlock=settingsBlock;
 
+
+/* ---------------- 관리자(소유자) 표시 ---------------- */
+let ADMIN={admin:false,db:false,dev:false};
+function setAdmin(me){ if(!me) return; ADMIN={admin:!!me.admin,db:!!me.db_admin,dev:!!me.dev}; document.body.classList.toggle('is-admin',ADMIN.admin); }
+
+/* ---------------- 공용 모달 ---------------- */
+function modal(html,cls){ const m=document.createElement('div'); m.className='nm-back'; m.innerHTML=`<div class="nm ${cls||''}">${html}</div>`;
+  document.body.appendChild(m); m.animate([{opacity:0},{opacity:1}],{duration:200});
+  m.querySelector('.nm').animate([{transform:'translateY(14px) scale(.98)',opacity:0},{transform:'none',opacity:1}],{duration:320,easing:'cubic-bezier(.2,.8,.2,1)'});
+  const close=()=>{ m.animate([{opacity:1},{opacity:0}],{duration:160}).onfinish=()=>m.remove(); };
+  m.addEventListener('click',e=>{ if(e.target===m) close(); }); m.querySelectorAll('[data-close]').forEach(b=>b.onclick=close);
+  return {el:m.querySelector('.nm'),close}; }
+const when=t=>{ const d=new Date(t); return isNaN(d)?'':d.toLocaleDateString('ko-KR',{month:'short',day:'numeric'})+' '+d.toLocaleTimeString('ko-KR',{hour:'2-digit',minute:'2-digit'}); };
+const STATUS={new:['새 제보','#8E8E93'],working:['고치는 중','#FF9F0A'],proposed:['수정안 준비됨','#5E5CE6'],applied:['반영됨','#30D158'],rejected:['보류','#FF453A']};
+const pill=st=>{ const [t,c]=STATUS[st]||STATUS.new; return `<span class="fb-pill" style="--c:${c}">${t}</span>`; };
+
+/* ---------------- 업데이트 내용 (업데이트 후 처음 켰을 때 한 번) ---------------- */
+async function whatsNew(){
+  const r=await J('/api/update/info').catch(()=>null); if(!r) return;
+  if(r.state&&r.state.ready) toast2(`새 버전 ${r.state.ready} 준비됨 · 앱을 다시 켜면 적용돼요`);
+  else if(r.state&&r.state.need_installer) toast2('큰 업데이트가 있어요 · 새 설치 파일로 설치해 주세요');
+  const w=r.whatsnew; if(!w||!(w.notes||[]).length) return;
+  const ico=t=>/^(새|추가|신규)/.test(t)?['✨','new']:/^(고침|수정|버그)/.test(t)||/고쳤|오류|해결/.test(t)?['🔧','fix']:/생겼|추가/.test(t)?['✨','new']:['⚡','better'];
+  const {el}=modal(`
+    <div class="neo-orb wn-orb"><i></i><b></b></div>
+    <div class="wn-ver">v${esc(w.version||r.version)}</div>
+    <h2 class="wn-h">${esc(NEO_NAME)}가 새로워졌어요</h2>
+    <ul class="wn-list">${w.notes.map((n,i)=>{ const [e,k]=ico(n); return `<li class="wn-${k}" style="animation-delay:${120+i*70}ms"><b>${e}</b><span>${esc(n)}</span></li>`; }).join('')}</ul>
+    <button class="g-btn pri wn-ok" data-close>좋아요</button>`,'wn');
+}
+window.NEO_whatsNew=whatsNew;
+
+/* ---------------- 버그·개선 제보 탭 ---------------- */
+async function feedbackView(tab){
+  const m=modal(`<div class="fb-head"><h2>버그·개선 제보</h2><button class="fb-x" data-close>✕</button></div><div class="fb-tabs"></div><div class="fb-body"><p class="g-sub"><span class="g-spin"></span>불러오는 중…</p></div>`,'fb');
+  const el=m.el, body=el.querySelector('.fb-body');
+  const r=await J('/api/feedback').catch(e=>({items:[],error:String(e)}));
+  const items=r.items||[]; const isAdmin=!!r.admin;
+  tab=tab||(isAdmin?'inbox':'write');
+  const tabs=[['write','제보하기'],['mine','내 제보']].concat(isAdmin?[['inbox',`받은 제보 ${items.filter(i=>i.status==='new').length||''}`],['ship','반영·업데이트']]:[]);
+  el.querySelector('.fb-tabs').innerHTML=tabs.map(([k,t])=>`<button data-t="${k}" class="${k===tab?'on':''}">${t}</button>`).join('');
+  el.querySelectorAll('.fb-tabs button').forEach(b=>b.onclick=()=>{ el.querySelectorAll('.fb-tabs button').forEach(x=>x.classList.toggle('on',x===b)); show(b.dataset.t); });
+  const mine=items.filter(i=>NEO_ME&&i.user_id===NEO_ME.id);
+  function card(i,admin){ const c=i.context||{};
+    return `<div class="fb-item" data-id="${i.id}">
+      <div class="fb-top"><span class="fb-kind ${i.kind}">${i.kind==='bug'?'버그':'개선'}</span><b>${esc(i.title)}</b>${pill(i.status)}</div>
+      ${i.body?`<p>${esc(i.body)}</p>`:''}
+      <div class="fb-meta">${when(i.created_at)} · v${esc(c.version||'?')} · ${esc((c.os||'').split('-')[0])}${i.version_fixed?` · <b>v${esc(i.version_fixed)}에 반영</b>`:''}</div>
+      ${i.admin_note&&!admin?`<div class="fb-note">💬 ${esc(i.admin_note)}</div>`:''}
+      ${admin?`${(c.errors||[]).length?`<details><summary>최근 오류 ${c.errors.length}개</summary><pre>${esc(c.errors.join('\n'))}</pre></details>`:''}
+        <div class="fb-act">
+          ${ADMIN.dev?'<button class="g-btn sm pri" data-a="fix">AI로 수정안 만들기</button>':''}
+          <select data-a="status">${Object.keys(STATUS).map(k=>`<option value="${k}" ${k===i.status?'selected':''}>${STATUS[k][0]}</option>`).join('')}</select>
+          <input data-a="note" placeholder="제보한 사람에게 남길 말" value="${esc(i.admin_note||'')}">
+        </div>`:''}
+    </div>`; }
+  function show(t){
+    if(t==='write'){
+      body.innerHTML=!NEO_ME?`<div class="g-note">제보는 로그인한 뒤에 보낼 수 있어요. 설정 → 계정에서 로그인해 주세요.</div>`:`
+        <div class="seg fb-seg"><button data-k="bug" class="on">🐞 버그</button><button data-k="idea">💡 사용성 개선</button></div>
+        <input class="sinput fb-in" id="fbTitle" maxlength="200" placeholder="한 줄로 (예: PPT 만들 때 한글이 깨져요)">
+        <textarea class="sinput fb-in" id="fbBody" rows="6" maxlength="8000" placeholder="어떤 상황에서, 무엇을 했더니, 어떻게 됐는지 적어 주세요. 바라는 점도 좋아요."></textarea>
+        <label class="fb-chk"><input type="checkbox" id="fbLogs" checked> 앱 버전·운영체제·최근 오류 기록을 함께 보내기 <small>(대화 내용·파일은 보내지 않아요)</small></label>
+        <div class="g-err" hidden></div>
+        <button class="g-btn pri" id="fbSend">보내기</button>`;
+      let k='bug'; body.querySelectorAll('.fb-seg button').forEach(b=>b.onclick=()=>{ k=b.dataset.k; body.querySelectorAll('.fb-seg button').forEach(x=>x.classList.toggle('on',x===b)); });
+      const sb=body.querySelector('#fbSend'); if(sb) sb.onclick=async()=>{ sb.disabled=true;
+        const r=await P('/api/feedback',{kind:k,title:$('#fbTitle').value,body:$('#fbBody').value,logs:$('#fbLogs').checked}).catch(e=>({error:String(e)}));
+        sb.disabled=false; if(!r.ok){ err(body,r.error); return; } toast2('고마워요! 제보를 보냈어요'); m.close(); };
+    } else if(t==='mine'){
+      body.innerHTML=mine.length?mine.map(i=>card(i,false)).join(''):'<p class="g-sub">아직 보낸 제보가 없어요.</p>';
+    } else if(t==='inbox'){
+      const list=items.filter(i=>i.status!=='applied');
+      body.innerHTML=(r.error?`<div class="g-note">${esc(r.error)}</div>`:'')+(list.length?list.map(i=>card(i,true)).join(''):'<p class="g-sub">처리할 제보가 없어요. 🎉</p>');
+      body.querySelectorAll('.fb-item').forEach(row=>{ const id=+row.dataset.id, it=items.find(x=>x.id===id);
+        const up=async f=>{ const r=await P('/api/feedback/update',Object.assign({id},f)); if(!r.ok) toast2(r.error); else { Object.assign(it,f); toast2('저장했어요'); } };
+        const s=row.querySelector('[data-a=status]'); if(s) s.onchange=()=>up({status:s.value});
+        const n=row.querySelector('[data-a=note]'); if(n) n.onchange=()=>up({admin_note:n.value});
+        const fx=row.querySelector('[data-a=fix]'); if(fx) fx.onclick=async()=>{
+          if(!confirm('Nexus가 NEO 원본 폴더에서 이 제보를 고칩니다.\n바뀐 내용은 대화의 변경 내역에서 확인하고, 마음에 안 들면 되돌릴 수 있어요.\n시작할까요?')) return;
+          const r=await P('/api/feedback/fix',{item:it}); if(!r.ok){ toast2(r.error); return; }
+          m.close(); window.NEO_startTask&&window.NEO_startTask(r.prompt,r.folder,'code');
+          toast2('수정안을 만드는 중 · 끝나면 변경 내역을 보고 제보 탭에서 \'수정안 준비됨\'으로 바꿔 주세요'); };
+      });
+    } else if(t==='ship'){
+      const ready=items.filter(i=>i.status==='proposed'||i.status==='working');
+      body.innerHTML=`
+        <p class="g-sub">고친 내용을 확인했으면 반영하세요. 새 버전이 GitHub에 올라가고 자동 빌드가 끝나면(약 10분) 모든 사용자의 앱이 스스로 업데이트돼요.</p>
+        ${ready.length?`<div class="fb-pick">${ready.map(i=>`<label><input type="checkbox" value="${i.id}" ${i.status==='proposed'?'checked':''}> ${pill(i.status)} ${esc(i.title)}</label>`).join('')}</div>`:'<div class="g-note">수정안이 준비된 제보가 없어도, 직접 고친 내용을 적어 반영할 수 있어요.</div>'}
+        <label class="fb-lbl">업데이트 내용 (한 줄에 하나 · 사용자에게 그대로 보여요)</label>
+        <textarea class="sinput fb-in" id="shipNotes" rows="5">${ready.filter(i=>i.status==='proposed').map(i=>(i.kind==='bug'?'고침: ':'개선: ')+i.title).join('\n')}</textarea>
+        <div class="fb-row"><span>버전</span><select id="shipKind"><option value="patch">작은 수정 (x.x.+1)</option><option value="minor">기능 추가 (x.+1.0)</option><option value="major">큰 변화 (+1.0.0)</option></select></div>
+        <div class="g-err" hidden></div>
+        <button class="g-btn pri" id="shipGo" ${ADMIN.dev?'':'disabled'}>반영하고 모두에게 업데이트</button>
+        ${ADMIN.dev?'':'<p class="g-sub">반영은 소유자 맥의 개발 원본 NEO에서만 할 수 있어요.</p>'}
+        <pre class="fb-log" hidden></pre>`;
+      const go=body.querySelector('#shipGo'); go.onclick=async()=>{
+        const notes=$('#shipNotes').value.split('\n').map(x=>x.trim()).filter(Boolean);
+        const ids=[...body.querySelectorAll('.fb-pick input:checked')].map(x=>+x.value);
+        if(!notes.length){ err(body,'업데이트 내용을 한 줄 이상 적어 주세요'); return; }
+        if(!confirm(`새 버전을 공개 GitHub 저장소에 올려 모든 사용자에게 배포할까요?\n\n${notes.map(n=>'· '+n).join('\n')}`)) return;
+        go.disabled=true; go.textContent='올리는 중…'; err(body,'');
+        const r=await P('/api/release/apply',{notes,ids,kind:$('#shipKind').value}).catch(e=>({error:String(e)}));
+        go.disabled=false; go.textContent='반영하고 모두에게 업데이트';
+        if(!r.ok){ err(body,r.error); return; }
+        const lg=body.querySelector('.fb-log'); lg.hidden=false; lg.textContent=`✓ v${r.version} 배포 시작\n`+(r.log||[]).join('\n');
+        toast2(`v${r.version} 배포를 시작했어요`); ready.filter(i=>ids.includes(i.id)).forEach(i=>i.status='applied'); };
+    }
+  }
+  show(tab);
+}
+window.NEO_feedback=feedbackView;
+
+/* ---------------- 스타일 ---------------- */
+(function(){ const st=document.createElement('style'); st.textContent=`
+body:not(.is-admin) .admin-only{display:none!important}
+.nm-back{position:fixed;inset:0;z-index:9000;background:rgba(10,10,20,.34);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);display:grid;place-items:center;padding:16px}
+.nm{width:min(560px,100%);max-height:86vh;overflow:auto;background:var(--bg,#fff);color:var(--text,#111);border-radius:22px;box-shadow:0 30px 80px rgba(0,0,0,.28);padding:22px 24px}
+.fb-head{display:flex;align-items:center;justify-content:space-between}.fb-head h2{margin:0;font-size:20px}
+.fb-x{border:0;background:var(--fill2,rgba(0,0,0,.06));width:30px;height:30px;border-radius:50%;cursor:pointer;color:inherit}
+.fb-tabs{display:flex;gap:6px;margin:14px 0 12px;flex-wrap:wrap}.fb-tabs button{border:0;background:var(--fill2,rgba(0,0,0,.05));color:inherit;padding:7px 12px;border-radius:999px;cursor:pointer;font-size:13px}
+.fb-tabs button.on{background:#5E5CE6;color:#fff}
+.fb-in{width:100%;box-sizing:border-box;margin:8px 0;padding:10px 12px;border-radius:12px;font:inherit;font-size:14px;resize:vertical}
+.fb-seg{display:flex;gap:6px}.fb-seg button{flex:1;padding:9px;border-radius:12px;border:.5px solid var(--line,rgba(0,0,0,.15));background:transparent;color:inherit;cursor:pointer}
+.fb-seg button.on{border-color:#5E5CE6;background:rgba(94,92,230,.1);font-weight:600}
+.fb-chk{display:block;font-size:13px;margin:4px 0 12px;color:var(--text2,#666)}
+.fb-item{border:.5px solid var(--line,rgba(0,0,0,.12));border-radius:14px;padding:12px 14px;margin:0 0 10px}
+.fb-top{display:flex;gap:8px;align-items:center}.fb-top b{flex:1;font-size:14px}
+.fb-item p{margin:6px 0;font-size:13.5px;white-space:pre-wrap;color:var(--text2,#444)}
+.fb-kind{font-size:11px;padding:2px 7px;border-radius:6px;background:rgba(255,69,58,.12);color:#E0392B}.fb-kind.idea{background:rgba(255,214,10,.18);color:#A07800}
+.fb-pill{font-size:11px;padding:2px 8px;border-radius:999px;color:var(--c);background:color-mix(in srgb,var(--c) 14%,transparent);white-space:nowrap}
+.fb-meta{font-size:12px;color:var(--text2,#888)}.fb-note{margin-top:6px;font-size:13px;background:var(--fill2,rgba(0,0,0,.04));padding:8px 10px;border-radius:10px}
+.fb-act{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px;align-items:center}.fb-act select,.fb-act input,.fb-row select{height:30px;border-radius:8px;border:.5px solid var(--line,rgba(0,0,0,.2));background:var(--fill2);color:inherit;padding:0 8px;font-size:13px}
+.fb-act input{flex:1;min-width:140px}.g-btn.sm{padding:6px 10px;font-size:13px;width:auto}
+.fb-item details{font-size:12px;margin-top:6px}.fb-item pre,.fb-log{white-space:pre-wrap;font-size:11.5px;background:var(--fill2,rgba(0,0,0,.04));padding:8px;border-radius:8px;max-height:160px;overflow:auto}
+.fb-pick{display:flex;flex-direction:column;gap:6px;margin:10px 0;font-size:13.5px}.fb-lbl{font-size:13px;font-weight:600;display:block;margin-top:10px}
+.fb-row{display:flex;align-items:center;justify-content:space-between;margin:6px 0 14px;font-size:14px}
+.nm.wn{width:min(420px,100%);text-align:center;padding:30px 28px 24px;overflow:hidden;position:relative}
+.nm .wn-orb{width:84px;height:84px;margin:0 auto 14px}
+@keyframes wnFloat{50%{transform:translateY(-6px) scale(1.03)}}
+.wn-ver{display:inline-block;font-size:12px;font-weight:600;color:#5E5CE6;background:rgba(94,92,230,.12);padding:3px 10px;border-radius:999px}
+.wn-h{margin:10px 0 16px;font-size:21px}
+.wn-list{list-style:none;padding:0;margin:0 0 20px;text-align:left;display:flex;flex-direction:column;gap:8px}
+.wn-list li{display:flex;gap:10px;align-items:flex-start;padding:10px 12px;border-radius:14px;background:var(--fill2,rgba(0,0,0,.04));font-size:14px;opacity:0;animation:wnIn .45s cubic-bezier(.2,.8,.2,1) forwards}
+.wn-list li b{font-size:16px;line-height:1.2}
+@keyframes wnIn{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
+.wn-ok{width:100%}
+@media (prefers-reduced-motion: reduce){.wn-orb,.wn-list li{animation:none;opacity:1}}
+`; document.head.appendChild(st); })();
+
 /* ---------------- 시작 ---------------- */
 async function boot(){
   const sp=splash();
   const meP=J('/api/auth/me').catch(()=>null);
   const s=await sp; const me=await meP;
-  NEO_ME=me&&me.user||null;
+  NEO_ME=me&&me.user||null; setAdmin(me);
   const offline=ls.get('neo_offline','')==='1';
   let st=null;
   if(NEO_ME||offline){ st=await J('/api/ai/status').catch(()=>null); if(st&&st.assistant_name){ NEO_NAME=st.assistant_name; ls.set('neo_aname',NEO_NAME); } }
@@ -281,7 +433,9 @@ async function boot(){
     applyNames();
     s.animate([{opacity:1,transform:'scale(1)'},{opacity:0,transform:'scale(1.04)'}],{duration:380,easing:'ease-out',fill:'forwards'}).onfinish=()=>s.remove();
     if(NEO_ME) P('/api/auth/sync').then(r=>{ if(r&&r.down&&window.loadConvs) window.loadConvs(); }).catch(()=>{});
+    setTimeout(whatsNew,600);
   }
+  const fb=$('#fbBtn'); if(fb) fb.onclick=()=>feedbackView();
 }
 document.addEventListener('DOMContentLoaded',()=>{}); boot();
 })();
