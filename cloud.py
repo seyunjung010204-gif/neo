@@ -5,7 +5,7 @@
   ChatGPT → codex   (ChatGPT 앱에 들어 있는 Codex CLI, ChatGPT 로그인)
   Gemini  → agy     (Google Antigravity CLI, Google 계정 로그인)
 """
-import json, os, re, shutil, subprocess, threading, time, urllib.error, urllib.parse, urllib.request
+import json, os, re, shutil, subprocess, sys, threading, time, urllib.error, urllib.parse, urllib.request
 from datetime import datetime
 from pathlib import Path
 
@@ -590,6 +590,15 @@ def available():
 DENY_BASH = "Bash(rm:*),Bash(sudo:*),Bash(git push:*),Bash(git reset:*),Bash(kill:*),Bash(pkill:*),Bash(shutdown:*),Bash(diskutil:*)"
 
 
+def browser_on():
+    """설정 '에이전트 브라우저'가 켜져 있으면 Claude·GPT 둘 다 NEO 브라우저 도구를 쓴다."""
+    return bool(settings().get("agent_browser"))
+
+
+def browser_server():
+    return {"command": sys.executable, "args": [str(Path(__file__).resolve().parent / "neo_browser.py"), str(osutil.DATA)]}
+
+
 def _cmd(who, prompt, work, edit, images, outfile):
     if who == "claude":
         tools = "WebSearch,WebFetch,Read,Glob,Grep,Skill" + (",Edit,Write,Bash,NotebookEdit" if edit else "")
@@ -597,13 +606,22 @@ def _cmd(who, prompt, work, edit, images, outfile):
              "--model", model_of("claude"), "--effort", effort_of("claude", edit),
              "--allowedTools", tools, "--disallowedTools", DENY_BASH,
              "--permission-mode", "acceptEdits" if edit else "default"]
-        if edit and settings().get("agent_browser"):
-            c.append("--chrome")      # Claude in Chrome 확장으로 브라우저를 직접 다룬다 (사용자가 설정에서 켠 경우)
+        if browser_on():               # NEO 전용 브라우저 창을 직접 조작 (GPT와 같은 도구)
+            c[c.index("--allowedTools") + 1] += ",mcp__neo_browser"
+            c += ["--mcp-config", json.dumps({"mcpServers": {"neo_browser": browser_server()}})]
         return c, None
     if who == "codex":
         c = [BIN["codex"], "exec", "--skip-git-repo-check", "--json", "-C", str(work), "-c", 'web_search="live"',
              "-m", model_of("codex"), "-c", 'model_reasoning_effort="%s"' % effort_of("codex", edit),
              "-s", "workspace-write" if edit else "read-only", "-o", outfile]
+        if browser_on():
+            b = browser_server()
+            c += ["-c", "mcp_servers.neo_browser.command=" + json.dumps(b["command"]),
+                  "-c", "mcp_servers.neo_browser.args=" + json.dumps(b["args"]),
+                  "-c", "mcp_servers.neo_browser.startup_timeout_sec=30",
+                  "-c", "mcp_servers.neo_browser.tool_timeout_sec=120",
+                  # NEO 브라우저 도구만 미리 허용 (도구 자체가 결제·전송·계정 변경을 금지)
+                  "-c", 'mcp_servers.neo_browser.default_tools_approval_mode="approve"']
         for im in images or []:
             c += ["-i", im]
         return c + ["-"], prompt
@@ -742,6 +760,8 @@ def _parse(who, e, texts, on_event, final):
                 on_event("step", f"웹 검색 · {str(it.get('query') or '')[:60]}")
             elif k == "command_execution":
                 on_event("step", f"실행 · {str(it.get('command') or '')[:70]}")
+            elif k == "mcp_tool_call":
+                on_event("step", browser_step(it.get("tool", ""), it.get("arguments") or {}))
             elif k == "file_change":
                 on_event("step", "파일 수정 · " + ", ".join(Path(c.get('path', '')).name for c in it.get("changes", []))[:80])
         return final
@@ -777,7 +797,22 @@ def _parse(who, e, texts, on_event, final):
     return final
 
 
+def browser_step(tool, a):
+    tool = str(tool).split("__")[-1]
+    if isinstance(a, str):
+        try:
+            a = json.loads(a)
+        except ValueError:
+            a = {}
+    return {"browser_open": f"브라우저 · 열기 {str(a.get('url', ''))[:60]}", "browser_click": f"브라우저 · 클릭 [{a.get('ref', '')}]",
+            "browser_type": f"브라우저 · 입력 {str(a.get('text', ''))[:40]}", "browser_press": f"브라우저 · {a.get('key', '')} 키",
+            "browser_scroll": "브라우저 · 스크롤", "browser_back": "브라우저 · 뒤로", "browser_snapshot": "브라우저 · 화면 읽기",
+            "browser_screenshot": "브라우저 · 화면 저장"}.get(tool, f"도구 · {tool}")
+
+
 def _claude_step(name, a):
+    if str(name).startswith("mcp__neo_browser__"):
+        return browser_step(name, a)
     f = Path(a.get("file_path") or a.get("path") or "").name
     return {"WebSearch": f"웹 검색 · {a.get('query', '')[:60]}", "WebFetch": f"웹 페이지 읽기 · {a.get('url', '')[:60]}",
             "Read": f"읽음 · {f}", "Edit": f"수정 · {f}", "Write": f"저장 · {f}", "Bash": f"실행 · {a.get('command', '')[:70]}",

@@ -17,3 +17,5 @@ dist/
 build/
 Output/
 .DS_Store
+browser_profile/
+app_versions/

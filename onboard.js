@@ -248,7 +248,7 @@ async function settingsBlock(){
     <div class="opt"><span>메인 담당 AI<br><small class="sub2">PPT·보고서·논문·코딩에서 파일을 만드는 AI</small></span><select id="acLead" class="msel" style="width:150px"><option value="auto">자동 (${st?esc((st.catalog.find(a=>a.id===st.lead_auto.code)||{}).name||''):''})</option>${st?st.ais.filter(a=>a!=='liner'&&(st.status[a]||{}).ready).map(a=>`<option value="${a}" ${leadCur===a?'selected':''}>${esc(st.catalog.find(x=>x.id===a).name)}</option>`).join(''):''}</select></div>
     <div class="opt"><span>Nexus Eco<br><small class="sub2">끄면 Full: 모든 AI가 한꺼번에 일해요 · 켜면 역할을 나눠 크레딧을 아껴요</small></span><input type="checkbox" id="acEco" class="sw" ${st&&st.eco?'checked':''}></div>
     <div class="opt"><span>할루시네이션 억제<br><small class="sub2">AI들이 서로의 답에서 사실·숫자·출처를 교차 검증하고 틀린 내용을 고쳐요 (조금 느려져요)</small></span><input type="checkbox" id="acFact" class="sw" ${!st||st.fact_check!==false?'checked':''}></div>
-    <div class="opt"><span>에이전트가 브라우저도 다루기<br><small class="sub2">Claude in Chrome 확장이 있으면, 작업 중 브라우저를 직접 열고 확인해요</small></span><input type="checkbox" id="acBrowser" class="sw" ${st&&st.agent_browser?'checked':''}></div>
+    <div class="opt"><span>에이전트가 브라우저도 다루기<br><small class="sub2">Claude·GPT가 NEO 전용 브라우저 창을 직접 열어 클릭·입력·확인해요 (Chrome·Edge 필요 · 결제·전송은 안 함)</small></span><input type="checkbox" id="acBrowser" class="sw" ${st&&st.agent_browser?'checked':''}></div>
     <div class="opt"><span>로컬 AI<br><small class="sub2">인터넷 없이 쓰는 모델 내려받기·자동 설정</small></span><button class="pbtn" id="acLocal">설정…</button></div>`;
   const on=(id,ev,fn)=>{ const e=$('#'+id); if(e) e[ev]=fn; };
   on('acIn','onclick',()=>{ $('#setSheet').classList.remove('show'); openGate(); authView('login'); });

@@ -1338,6 +1338,10 @@ class CloudRun:
         strict = fact_check_on()
         if strict:
             ctx += "\n\n" + FACT_RULES
+        if cloud.browser_on():
+            ctx += ("\n\n[브라우저] Claude·GPT는 NEO 브라우저 도구(browser_open·browser_click·browser_type·browser_screenshot 등)로 "
+                    "실제 웹 페이지를 열어 조작하고 확인할 수 있다. 로그인이 필요하거나 화면을 직접 봐야 하는 일, 만든 웹페이지 검사에 쓴다. "
+                    "결제·구매·메시지 전송·게시·계정 설정 변경·비밀번호 입력은 하지 않는다.")
         px = project_extras(self.work, text)
         if px:
             ctx += "\n\n" + px
