@@ -6,7 +6,7 @@
 <title>NEO</title>
 <style>
 :root{
-  --bg:#FFFFFF; --side:rgba(242,242,247,.86); --text:#1D1D1F; --sub:#6E6E73; --faint:#AEAEB2;
+  --sp1:#3B33C8; --sp2:#8B5CF6; --bg:#FFFFFF; --side:rgba(242,242,247,.86); --text:#1D1D1F; --sub:#6E6E73; --faint:#AEAEB2;
   --line:rgba(0,0,0,.08); --fill:#F2F2F7; --fill2:#E9E9EE; --card:#FFFFFF; --code:#F5F5F7;
   --accent:#007AFF; --accent-soft:rgba(0,122,255,.10); --sel:rgba(0,0,0,.06);
   --bubble:#F2F2F7; --shadow:0 0 0 .5px rgba(0,0,0,.08),0 2px 6px rgba(0,0,0,.04),0 12px 32px rgba(0,0,0,.06);
@@ -14,14 +14,14 @@
 }
 @media (prefers-color-scheme: dark){
   :root:not([data-theme="light"]){
-    --bg:#1C1C1E; --side:rgba(38,38,40,.86); --text:#F5F5F7; --sub:#98989D; --faint:#636366;
+    --sp1:#FFFFFF; --sp2:#C9C2FF; --bg:#1C1C1E; --side:rgba(38,38,40,.86); --text:#F5F5F7; --sub:#98989D; --faint:#636366;
     --line:rgba(255,255,255,.09); --fill:#2C2C2E; --fill2:#3A3A3C; --card:#2C2C2E; --code:#252527;
     --accent:#0A84FF; --accent-soft:rgba(10,132,255,.18); --sel:rgba(255,255,255,.08);
     --bubble:#2C2C2E; --shadow:0 0 0 .5px rgba(255,255,255,.10),0 12px 32px rgba(0,0,0,.35);
   }
 }
 :root[data-theme="dark"]{
-  --bg:#1C1C1E; --side:rgba(38,38,40,.86); --text:#F5F5F7; --sub:#98989D; --faint:#636366;
+  --sp1:#FFFFFF; --sp2:#C9C2FF; --bg:#1C1C1E; --side:rgba(38,38,40,.86); --text:#F5F5F7; --sub:#98989D; --faint:#636366;
   --line:rgba(255,255,255,.09); --fill:#2C2C2E; --fill2:#3A3A3C; --card:#2C2C2E; --code:#252527;
   --accent:#0A84FF; --accent-soft:rgba(10,132,255,.18); --sel:rgba(255,255,255,.08);
   --bubble:#2C2C2E; --shadow:0 0 0 .5px rgba(255,255,255,.10),0 12px 32px rgba(0,0,0,.35);
@@ -392,9 +392,14 @@ pre.diff .dc{color:#7a6ff0}pre.diff .dh{color:var(--text2,#888)}pre.diff .df{fon
 .mapw .mt-foot{margin-top:6px;font-size:11px;color:var(--text2,#999)}
 
 /* ---------- 시작 화면 · 게이트 ---------- */
-#splash{position:fixed;inset:0;z-index:9999;background:var(--bg);pointer-events:none}
-#splash .sp-fill{position:absolute;inset:0;background:var(--grad);display:grid;place-items:center;clip-path:circle(150% at 50% 30%)}
-#splash .sp-word{font:800 clamp(48px,11vw,120px)/1 -apple-system,"SF Pro Display",sans-serif;letter-spacing:.18em;color:#fff;text-shadow:0 8px 40px rgba(0,0,0,.18)}
+#splash{position:fixed;inset:0;z-index:9999;pointer-events:none}
+#splash .sp-bg{position:absolute;inset:0;background:radial-gradient(60% 50% at 50% 50%,rgba(124,108,255,.16),transparent 70%),var(--bg)}
+#splash .sp-orb{position:absolute;left:50%;top:50%;width:120px;height:120px;margin:-60px 0 0 -60px;z-index:1;will-change:transform}
+#splash .sp-orb .neo-orb{width:100%;height:100%;margin:0}
+#splash .sp-word{position:absolute;left:0;right:0;top:50%;transform:translateY(-50%);z-index:2;display:flex;justify-content:center;padding-left:.18em;
+  font:800 clamp(56px,12vw,128px)/1 -apple-system,"SF Pro Display",sans-serif;letter-spacing:.18em;transition:opacity .2s}
+#splash .sp-l{display:inline-block;background:linear-gradient(180deg,var(--sp1) 20%,var(--sp2));-webkit-background-clip:text;background-clip:text;color:transparent;
+  filter:drop-shadow(0 6px 30px rgba(124,108,255,.45));will-change:transform}
 #gate{position:fixed;inset:0;z-index:9000;background:var(--bg);overflow:auto;display:flex;flex-direction:column;align-items:center;padding:calc(30vh - 32px) 16px 40px}
 #gate .g-orb{flex:none;margin:0}
 @keyframes gdrop{0%,100%{border-radius:50%;transform:scale(1)}40%{border-radius:47% 53% 52% 48%/52% 46% 54% 48%;transform:scale(1.03)}70%{border-radius:52% 48% 46% 54%/48% 54% 46% 52%;transform:scale(.985)}}

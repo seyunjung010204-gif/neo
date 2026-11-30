@@ -15,26 +15,50 @@ window.yeyo=w=>{ w=String(w||''); const c=w.charCodeAt(w.length-1);
   if(c>=0xAC00&&c<=0xD7A3) return (c-0xAC00)%28?w+'이에요':w+'예요';
   return /[aeiouy]$/i.test(w)?w+'예요':w+'이에요'; };
 
-/* ---------------- 시작 화면: 화면을 꽉 채운 NEO가 물방울처럼 줄어 앱 아이콘이 된다 ---------------- */
+/* ---------------- 시작 화면: NEO 글자가 구슬에 빨려 들어가고, 그 구슬이 메인 화면의 구슬 자리로 날아가 박힌다 ---------------- */
+const RM=matchMedia('(prefers-reduced-motion: reduce)').matches;
 function splash(){ return new Promise(res0=>{ let done=false; const res=v=>{ if(!done){ done=true; res0(v); } };
-  setTimeout(()=>res(document.getElementById('splash')),2600);   // 창이 가려져 애니메이션이 멈춰도 넘어간다
   const s=document.createElement('div'); s.id='splash';
-  s.innerHTML=`<div class="sp-fill"><span class="sp-word">${esc(NEO_NAME.toUpperCase())}</span></div>`;
+  const letters=Array.from(NEO_NAME.toUpperCase()).map(ch=>`<span class="sp-l">${ch===' '?'&nbsp;':esc(ch)}</span>`).join('');
+  s.innerHTML=`<div class="sp-bg"></div><div class="sp-orb"><div class="neo-orb"><i></i><b></b></div></div><div class="sp-word">${letters}</div>`;
   document.body.appendChild(s);
-  const f=s.querySelector('.sp-fill'), w=s.querySelector('.sp-word');
-  const rm=matchMedia('(prefers-reduced-motion: reduce)').matches;
-  const at='at 50% 30%';
-  setTimeout(()=>{
-    w.animate([{opacity:1,transform:'scale(1)',filter:'blur(0)'},{opacity:0,transform:'scale(.55)',filter:'blur(6px)'}],{duration:rm?80:420,fill:'forwards',easing:'cubic-bezier(.5,0,.75,0)'});
-    const a=f.animate([
-      {clipPath:`circle(150% ${at})`},
-      {clipPath:`circle(26px ${at})`,offset:.74},
-      {clipPath:`circle(39px ${at})`,offset:.86},
-      {clipPath:`circle(30px ${at})`,offset:.94},
-      {clipPath:`circle(32px ${at})`}],{duration:rm?160:1250,easing:'cubic-bezier(.76,0,.24,1)',fill:'forwards'});
-    a.onfinish=()=>res(s);
-  }, rm?60:700);
+  setTimeout(()=>res(s),2600);              // 창이 가려져 애니메이션이 멈춰도 넘어간다
+  if(RM){ s.querySelector('.sp-word').style.opacity=0; setTimeout(()=>res(s),150); return; }
+  const orb=s.querySelector('.sp-orb'), core=orb.querySelector('.neo-orb'), ls=[...s.querySelectorAll('.sp-l')];
+  // 1) 글자가 떠오른다
+  ls.forEach((l,i)=>l.animate([{opacity:0,transform:'translateY(18px)',filter:'blur(8px)'},{opacity:1,transform:'none',filter:'blur(0)'}],
+    {duration:520,delay:i*70,easing:'cubic-bezier(.2,.8,.2,1)',fill:'backwards'}));
+  // 2) 가운데에 구슬이 맺힌다
+  orb.animate([{transform:'scale(0)',opacity:0},{transform:'scale(1.12)',opacity:1,offset:.7},{transform:'scale(1)',opacity:1}],
+    {duration:560,delay:520,easing:'cubic-bezier(.2,.8,.2,1)',fill:'backwards'});
+  // 3) 글자가 하나씩 구슬 속으로 빨려 들어간다 (들어갈 때마다 구슬이 숨 쉬듯 커진다)
+  setTimeout(()=>{ const ob=orb.getBoundingClientRect(), cx=ob.left+ob.width/2, cy=ob.top+ob.height/2; let left=ls.length;
+    ls.forEach((l,i)=>{ const r=l.getBoundingClientRect(), dx=cx-(r.left+r.width/2), dy=cy-(r.top+r.height/2);
+      const k=l.animate([{transform:'none',opacity:1,filter:'blur(0)'},
+        {transform:`translate(${dx*.55}px,${dy*.55}px) scale(.6) rotate(${dx>0?14:-14}deg)`,opacity:.9,filter:'blur(1px)',offset:.55},
+        {transform:`translate(${dx}px,${dy}px) scale(.04)`,opacity:0,filter:'blur(4px)'}],
+        {duration:560,delay:i*95,easing:'cubic-bezier(.55,0,.85,.4)',fill:'forwards'});
+      k.onfinish=()=>{ core.animate([{transform:'scale(1)',filter:'brightness(1)'},{transform:'scale(1.1)',filter:'brightness(1.45)'},{transform:'scale(1)',filter:'brightness(1)'}],{duration:300,easing:'ease-out'});
+        if(--left===0) setTimeout(()=>res(s),220); }; }); }, 900);
 }); }
+/* 구슬을 target(메인 화면 또는 로그인 화면의 구슬) 자리로 날려 보내 박고, 시작 화면을 걷는다 */
+function land(s,target){ if(!s||s._landed) return; s._landed=true;
+  const bg=s.querySelector('.sp-bg'), o=s.querySelector('.sp-orb'), w=s.querySelector('.sp-word');
+  if(w) w.style.opacity=0;
+  const r=target&&target.getBoundingClientRect();
+  if(RM||!o||!r||!r.width){ s.animate([{opacity:1},{opacity:0}],{duration:RM?120:320,fill:'forwards'}).onfinish=()=>s.remove(); return; }
+  target.style.visibility='hidden';
+  const b=o.getBoundingClientRect(), dx=r.left+r.width/2-(b.left+b.width/2), dy=r.top+r.height/2-(b.top+b.height/2), k=r.width/b.width;
+  bg.animate([{opacity:1},{opacity:0}],{duration:620,delay:180,easing:'ease-out',fill:'forwards'});
+  const T=(x,y,sx,sy)=>`translate(${x}px,${y}px) scale(${sx},${sy===undefined?sx:sy})`;
+  const a=o.animate([{transform:T(0,0,1)},
+    {transform:T(dx*.38,dy*.62-26,(1+k)/2*1.04),offset:.45},
+    {transform:T(dx,dy,k*1.16,k*.84),offset:.8},
+    {transform:T(dx,dy,k*.94,k*1.06),offset:.9},
+    {transform:T(dx,dy,k)}],{duration:920,easing:'cubic-bezier(.6,0,.3,1)',fill:'forwards'});
+  let fin=false; const end=()=>{ if(fin) return; fin=true; target.style.visibility=''; s.remove();
+    target.animate([{boxShadow:'0 0 0 0 rgba(140,120,255,.55)'},{boxShadow:'0 0 0 22px rgba(140,120,255,0)'}],{duration:700,easing:'ease-out'}); };
+  a.onfinish=end; setTimeout(end,1600); }
 
 /* ---------------- 게이트 (로그인·처음 설정) ---------------- */
 let gate=null;
@@ -444,15 +468,16 @@ async function boot(){
   const needAuth = !NEO_ME && !offline && me && me.configured;
   const needWizard = st && !st.configured;
   if(needAuth||needWizard){
-    openGate(); s.animate([{opacity:1},{opacity:0}],{duration:200,delay:60,fill:'forwards'}).onfinish=()=>s.remove();
-    if(needAuth) authView('login'); else wizard(0,st);
+    openGate(); if(needAuth) authView('login'); else wizard(0,st);
+    land(s, gate&&gate.querySelector('.g-orb'));
   } else {
     applyNames();
-    s.animate([{opacity:1,transform:'scale(1)'},{opacity:0,transform:'scale(1.04)'}],{duration:380,easing:'ease-out',fill:'forwards'}).onfinish=()=>s.remove();
+    land(s, document.querySelector('#view.home .neo-orb'));
     if(NEO_ME) P('/api/auth/sync').then(r=>{ if(r&&r.down&&window.loadConvs) window.loadConvs(); }).catch(()=>{});
     setTimeout(whatsNew,600); setTimeout(modelNews,2500);
   }
   const fb=$('#fbBtn'); if(fb) fb.onclick=()=>feedbackView();
 }
+window.NEO_replaySplash=()=>splash().then(s=>land(s,document.querySelector('#view.home .neo-orb')));
 document.addEventListener('DOMContentLoaded',()=>{}); boot();
 })();
