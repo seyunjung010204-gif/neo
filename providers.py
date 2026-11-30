@@ -99,7 +99,9 @@ _ST = {}
 def status(who, quick=False, fresh=False):
     """→ {installed, logged_in, plan, plan_label, ready, note}"""
     c = _ST.get(who)
-    if c and not fresh and time.time() - c[0] < (600 if quick else 120):
+    # 연결 안 된 AI 는 30초마다 다시 본다 (방금 로그인한 것이 바로 위쪽 탭에 나타나게)
+    ttl = (600 if quick else 120) if (c and c[1].get("ready")) else 30
+    if c and not fresh and time.time() - c[0] < ttl:
         return c[1]
     s = {"installed": False, "logged_in": False, "plan": "", "note": ""}
     if who == "liner":
@@ -121,7 +123,7 @@ def status(who, quick=False, fresh=False):
                 s["note"] = "Claude 무료 요금제는 Claude Code를 쓸 수 없어요. Pro 이상으로 구독하거나 다른 AI를 써 주세요."
         elif b and who == "codex":
             try:
-                a = json.loads((HOME / ".codex/auth.json").read_text())
+                a = json.loads((Path(os.environ.get("CODEX_HOME") or HOME / ".codex") / "auth.json").read_text())
                 tok = (a.get("tokens") or {}).get("id_token", "")
                 if tok:
                     p = json.loads(base64.urlsafe_b64decode(tok.split(".")[1] + "=="))
@@ -130,15 +132,32 @@ def status(who, quick=False, fresh=False):
                 elif a.get("OPENAI_API_KEY"):
                     s.update(logged_in=True, plan="api")
             except Exception:
-                rc, out = _run([b, "login", "status"])
-                s["logged_in"] = rc == 0 and "logged in" in out.lower()
+                rc, out = _run([b, "login", "status"], timeout=20)
+                s["logged_in"] = rc == 0 and "logged in" in out.lower() and "not logged in" not in out.lower()
         elif b and who == "gemini":
-            s["logged_in"] = any((HOME / ".gemini" / f).exists() for f in ("oauth_creds.json", "google_accounts.json"))
+            g = HOME / ".gemini"
+            s["logged_in"] = any((g / f).exists() for f in ("oauth_creds.json", "google_accounts.json", "mcp-oauth-tokens.json"))
+            if not s["logged_in"]:      # 새 Gemini CLI 는 로그인 정보를 OS 암호 저장소에 두기도 한다 → 설정의 로그인 방식으로 판단
+                try:
+                    gs = json.loads((g / "settings.json").read_text(encoding="utf-8"))
+                    t = gs.get("selectedAuthType") or ((gs.get("security") or {}).get("auth") or {}).get("selectedType") or ""
+                    s["logged_in"] = bool(t)
+                except Exception:
+                    pass
             s["plan"] = "google" if s["logged_in"] else ""
     s["plan_label"] = PLAN_LABEL.get(s["plan"], s["plan"].title())
     s["ready"] = s["installed"] and s["logged_in"] and not (who == "claude" and s["plan"] == "free")
     _ST[who] = (time.time(), s)
     return s
+
+
+def diag():
+    """연결 문제 확인용: 각 AI 실행 파일 위치와 로그인 파일이 있는지 (내용·토큰은 보여 주지 않는다)."""
+    g, cx = HOME / ".gemini", Path(os.environ.get("CODEX_HOME") or HOME / ".codex")
+    return {"bins": {w: bin_of(w) for w in ("claude", "codex", "gemini")},
+            "codex_auth": (cx / "auth.json").exists(),
+            "gemini_files": sorted(p.name for p in g.iterdir()) if g.exists() else [],
+            "chosen": chosen(), "status": {w: status(w, fresh=True) for w in ("claude", "codex", "gemini")}}
 
 
 def all_status(fresh=False):

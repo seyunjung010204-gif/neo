@@ -59,6 +59,11 @@ def env_path(env=None):
 def which(name, *more):
     """PATH와 흔한 설치 위치에서 실행 파일을 찾는다 (윈도우는 .cmd/.exe 도)."""
     found = shutil.which(name, path=env_path()["PATH"])
+    if found and WIN and not os.path.splitext(found)[1]:
+        # npm 은 확장자 없는 sh 스크립트도 함께 둔다 — 윈도우에서 실행되는 .cmd/.exe 를 고른다
+        for ext in (".cmd", ".exe", ".bat"):
+            if os.path.exists(found + ext):
+                return found + ext
     if found:
         return found
     for m in more:
