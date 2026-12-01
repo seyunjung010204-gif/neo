@@ -551,7 +551,10 @@ def run_tool(name, args, work, conv_id):
             before = snapshot(work)
             env = dict(os.environ, PYTHONPATH=str(TOOLKIT), MPLBACKEND="Agg", PYTHONIOENCODING="utf-8")
             try:
-                r = subprocess.run(["/bin/zsh", "-lc", cmd], cwd=work, env=env, capture_output=True, text=True, timeout=300)
+                argv = ["powershell", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", cmd] if osutil.WIN \
+                    else ["/bin/zsh", "-lc", cmd]
+                r = subprocess.run(argv, cwd=work, env=env, capture_output=True, text=True, encoding="utf-8", errors="replace",
+                                   timeout=300, **osutil.no_window())
                 out = (r.stdout + ("\n[stderr]\n" + r.stderr if r.stderr.strip() else "")).strip()
                 status = "성공" if r.returncode == 0 else f"오류 (종료 코드 {r.returncode})"
             except subprocess.TimeoutExpired:
@@ -1860,6 +1863,8 @@ class H(BaseHTTPRequestHandler):
         self.send_json({"error": "not found"}, 404)
 
     def do_PUT(self):
+        if self.foreign():
+            return self.send_json({"ok": False, "error": "허용되지 않은 요청"}, 403)
         m = re.match(r"^/api/conversations/([\w-]+)$", self.path)
         if not m:
             return self.send_json({"error": "bad path"}, 400)
@@ -1871,6 +1876,8 @@ class H(BaseHTTPRequestHandler):
         self.send_json({"ok": True})
 
     def do_DELETE(self):
+        if self.foreign():
+            return self.send_json({"ok": False, "error": "허용되지 않은 요청"}, 403)
         m = re.match(r"^/api/conversations/([\w-]+)$", self.path)
         f = DATA / f"{safe_id(m.group(1))}.json" if m else None
         if f and f.exists():
@@ -1878,9 +1885,81 @@ class H(BaseHTTPRequestHandler):
             account.push_async("conversation", f.stem, {}, deleted=True)
         self.send_json({"ok": True})
 
+    def foreign(self):
+        """다른 웹사이트가 이 컴퓨터의 NEO(localhost)에 몰래 요청을 보내는 것을 막는다 (터미널·파일 작업 보호)."""
+        ok = (f"localhost:{PORT}", f"127.0.0.1:{PORT}", "localhost", "127.0.0.1")
+        host = (self.headers.get("Host") or "").lower()
+        org = (self.headers.get("Origin") or "").lower()
+        if host and host not in ok:
+            return True
+        return bool(org) and org != "null" and urllib.parse.urlparse(org).netloc not in ok
+
+    def term(self):
+        """내장 터미널: 사용자가 직접 입력한 명령을 작업 폴더에서 실행하고 출력을 실시간으로 보낸다.
+        윈도우는 PowerShell, 맥은 zsh. 끝나면 현재 폴더를 알려 줘서 cd 가 다음 명령에도 이어진다."""
+        b = self.body()
+        cmd = (b.get("cmd") or "").strip()
+        cwd = os.path.expanduser(b.get("cwd") or "") or str(Path.home())
+        if not os.path.isdir(cwd):
+            cwd = str(Path.home())
+        mark = "__NEO_CWD__"
+        if osutil.WIN:
+            argv = ["powershell", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command",
+                    "[Console]::OutputEncoding=[Text.Encoding]::UTF8; $OutputEncoding=[Text.Encoding]::UTF8; "
+                    + cmd + f"\n; Write-Output \"`n{mark}$((Get-Location).Path)\""]
+        else:
+            argv = ["/bin/zsh", "-lc", cmd + f'\nprintf "\\n{mark}%s\\n" "$PWD"']
+        self.send_response(200)
+        self.send_header("Content-Type", "application/x-ndjson; charset=utf-8")
+        self.send_header("Cache-Control", "no-cache")
+        self.end_headers()
+        env = dict(cloud._env(), PYTHONIOENCODING="utf-8", TERM="dumb", NO_COLOR="1")
+        try:
+            pr = subprocess.Popen(argv, cwd=cwd, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                  text=True, encoding="utf-8", errors="replace", bufsize=1,
+                                  **(osutil.no_window() if osutil.WIN else {"start_new_session": True}))
+        except OSError as e:
+            return self.emit({"out": f"실행하지 못했어요: {e}\n", "code": -1, "cwd": cwd})
+        killer = threading.Timer(1800, lambda: pr.kill())
+        killer.start()
+        new_cwd = cwd
+        try:
+            held = None          # 폴더 표시 직전에 넣은 빈 줄은 보이지 않게 한 줄 늦게 보낸다
+            for line in pr.stdout:
+                if mark in line:
+                    pre, _, post = line.partition(mark)
+                    new_cwd = post.strip() or cwd
+                    if pre.strip():
+                        self.emit({"out": (held or "") + pre + "\n"})
+                    held = None
+                    continue
+                if held is not None:
+                    self.emit({"out": held})
+                held = line if line in ("\n", "\r\n") else None
+                if held is None:
+                    self.emit({"out": line})
+            if held:
+                self.emit({"out": held})
+            pr.wait()
+            self.emit({"code": pr.returncode, "cwd": new_cwd})
+        except (BrokenPipeError, ConnectionResetError):     # 사용자가 [멈추기] → 하위 프로세스까지 끈다
+            try:
+                if osutil.WIN:
+                    subprocess.run(["taskkill", "/T", "/F", "/PID", str(pr.pid)], capture_output=True, **osutil.no_window())
+                else:
+                    os.killpg(pr.pid, 9)
+            except OSError:
+                pass
+        finally:
+            killer.cancel()
+
     def do_POST(self):
+        if self.foreign():
+            return self.send_json({"ok": False, "error": "허용되지 않은 요청"}, 403)
         if self.path == "/api/chat":
             return self.chat()
+        if self.path == "/api/term":
+            return self.term()
         if self.path.startswith(("/api/app/", "/api/db/")):
             b = self.body()
             w = work_from(b)
