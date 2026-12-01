@@ -2149,6 +2149,9 @@ class H(BaseHTTPRequestHandler):
             except Exception:
                 lc = {"id": "leo", "title": meta.leo()["name"], "kind": "chat", "model": "cloud:meeting", "messages": [], "updated": time.time()}
                 f.write_text(json.dumps(lc, ensure_ascii=False), encoding="utf-8")
+            if lc.get("title") != meta.leo()["name"]:     # 대화 제목은 LEO 이름을 따라간다
+                lc["title"] = meta.leo()["name"]
+                f.write_text(json.dumps(lc, ensure_ascii=False), encoding="utf-8")
             unread = bool(lc.get("unread"))
             if unread and "seen=1" in self.path:
                 lc["unread"] = False
@@ -3219,7 +3222,7 @@ def sched_run(t):
         with _SCHED_LOCK:
             _SCHED_RUNNING.discard(t["id"])
     ai["content"] = "\n\n".join(x["text"] for x in parts if x["type"] == "text")
-    if t.get("leo"):              # 레오의 할 일: 결과를 레오 대화에 이어 붙이고 '안 읽음'으로 표시
+    if t.get("leo"):              # LEO의 할 일: 결과를 LEO 대화에 이어 붙이고 '안 읽음'으로 표시
         f = DATA / "leo.json"
         try:
             lc = json.loads(f.read_text(encoding="utf-8"))

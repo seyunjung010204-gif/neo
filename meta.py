@@ -448,13 +448,15 @@ def artifacts(limit=300):
     return out
 
 
-# ---------------- 레오: 항상 켜져 있는 개인 에이전트 ----------------
-LEO_DEF = {"name": "레오", "color": "#8B5CF6", "emoji": "🦁", "tools": {"browser": True, "computer": False, "github": True}, "about": ""}
+# ---------------- LEO: 항상 켜져 있는 개인 에이전트 ----------------
+LEO_DEF = {"name": "LEO", "color": "#8B5CF6", "emoji": "🦁", "tools": {"browser": True, "computer": False, "github": True}, "about": ""}
 
 
 def leo():
     v = dict(LEO_DEF)
     v.update(_rj(UD / "leo.json", {}))
+    if v.get("name") in ("레오", ""):      # 예전 기본 이름은 LEO로
+        v["name"] = "LEO"
     v["tools"] = dict(LEO_DEF["tools"], **(v.get("tools") or {}))
     return v
 
@@ -466,7 +468,7 @@ def leo_save(b):
             v[k] = str(b[k] or "")[:4000] or LEO_DEF[k]
     if isinstance(b.get("tools"), dict):
         v["tools"].update({k: bool(x) for k, x in b["tools"].items() if k in LEO_DEF["tools"]})
-    v["setup"] = True                      # 한 번 저장하면 대화 위 안내 카드는 더 안 보여요 (설정 → 레오에서 계속 바꿀 수 있음)
+    v["setup"] = True                      # 한 번 저장하면 대화 위 안내 카드는 더 안 보여요 (설정 → LEO에서 계속 바꿀 수 있음)
     _wj(UD / "leo.json", v)
     account.push_async("settings", "leo", v)
     return v
@@ -483,7 +485,7 @@ def leo_prompt(tasks):
             '```leo-task\n{"title":"짧은 이름","prompt":"그때 할 일을 구체적으로","every":"daily|weekly|interval","time":"09:00","days":[0,1,2,3,4],"minutes":60}\n```\n'
             f"  (days는 월=0 … 일=6, interval이면 minutes만)\n"
             f"- 쓸 수 있는 도구: 브라우저 {'켬' if t.get('browser') else '끔'} · 컴퓨터 사용 {'켬' if t.get('computer') else '끔'} · GitHub {'켬' if t.get('github') else '끔'}. "
-            f"꺼진 도구가 필요하면 '레오 설정에서 켜 주세요'라고 알린다.\n"
+            f"꺼진 도구가 필요하면 'LEO 설정에서 켜 주세요'라고 알린다.\n"
             f"- 결제·송금·메시지 전송·게시·계정 설정 변경은 하지 않고, 필요하면 사용자에게 넘긴다.\n"
             f"- 지금 맡은 할 일:\n{duty}"
-            + (f"\n- 사용자가 레오에게 바라는 점: {v['about']}" if v.get("about") else ""))
+            + (f"\n- 사용자가 LEO에게 바라는 점: {v['about']}" if v.get("about") else ""))

@@ -19,7 +19,7 @@ const when=t=>t?new Date(t*1000).toLocaleString('ko-KR',{year:'numeric',month:'s
 /* ---------------- 설정 창: 크게 · 뒤 흐리게 · 왼쪽 카테고리 ---------------- */
 const NAV=[
   ['main','일반','gear'],['devices','계정 · 기기','laptop'],['team','AI 팀 · 이름','people'],['ai','AI 모델 · 사고 정도','cpu'],
-  ['tools','지침 · 기억 · 예약','note'],['leo','레오','leo'],['features','기능','spark'],['computer','컴퓨터 사용','cursor'],['voice','음성','wave'],
+  ['tools','지침 · 기억 · 예약','note'],['leo','LEO','leo'],['features','기능','spark'],['computer','컴퓨터 사용','cursor'],['voice','음성','wave'],
   ['browser','브라우저 · 사이트 권한','globe'],['advanced','고급','sliders'],['conn','위치 · 지도 · 연결','pin'],
   ['remote','리모트 컨트롤','remote'],['data','데이터 · 백업','box'],['keys','단축키','kbd'],['feedback','피드백 · 버그 제보','bug']];
 const NI={gear:'<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>',
@@ -86,22 +86,22 @@ function mini(html){ const b=document.createElement('div'); b.className='pmini';
   return {el:b,close,v:s=>(b.querySelector(s).value||'').trim()}; }
 
 PAGES.leo=async box=>{ box.innerHTML='<p class="psub">불러오는 중…</p>'; const v=await J('/api/leo').catch(()=>({}))||{}; const t=v.tools||{}, ts=v.tasks||[];
-  box.innerHTML=`<p class="psub">항상 켜져 있는 개인 에이전트예요. 맡긴 할 일을 정해진 시각에 처리해 레오 대화에 보고해요 (NEO가 켜져 있을 때).</p>
+  box.innerHTML=`<p class="psub">항상 켜져 있는 개인 에이전트예요. 맡긴 할 일을 정해진 시각에 처리해 LEO 대화에 보고해요 (NEO가 켜져 있을 때).</p>
    <div class="sgrp">모습</div>
-   ${row('이름','',`<input id="lN" value="${E(v.name||'레오')}" style="width:160px">`)}
+   ${row('이름','',`<input id="lN" value="${E(v.name||'LEO')}" style="width:160px">`)}
    ${row('아이콘 · 색','',`<span style="display:flex;gap:8px;align-items:center"><input id="lE" value="${E(v.emoji||'🦁')}" style="width:60px"><input id="lC" type="color" value="${E(v.color||'#8B5CF6')}" style="width:50px;height:32px;padding:2px"></span>`)}
    <div class="sgrp">연결한 도구</div>
    ${row('브라우저','',sw('lB',t.browser))}
    ${row('컴퓨터 사용','설정 → 컴퓨터 사용도 켜져 있어야 해요',sw('lM',t.computer))}
    ${row('GitHub','',sw('lG',t.github))}
-   <div class="sgrp">레오에게 바라는 점</div>
+   <div class="sgrp">LEO에게 바라는 점</div>
    <textarea id="lA" rows="3" style="width:100%" placeholder="예: 아침엔 짧게, 수업·과제 일정 위주로 챙겨 줘">${E(v.about||'')}</textarea>
    <div class="sgrp">맡긴 할 일 ${ts.length?ts.length+'개':''}</div>
-   ${ts.length?ts.map(x=>`<div class="opt"><span>⏰ ${E(x.title||String(x.prompt||'').slice(0,30))}<br><small class="psub">${E(x.every==='interval'?(x.minutes+'분마다'):((x.every==='weekly'?'매주 ':'매일 ')+(x.time||'')))}</small></span></div>`).join(''):'<p class="psub">아직 없어요. 레오 대화에서 “매일 아침 9시에 오늘 일정 정리해 줘”처럼 말하면 등록할 수 있어요.</p>'}
-   <div class="prow" style="justify-content:flex-end;margin-top:14px"><button class="pbtn" id="lGo">레오 대화 열기</button><button class="pbtn pri" id="lS">저장</button></div>`;
+   ${ts.length?ts.map(x=>`<div class="opt"><span>⏰ ${E(x.title||String(x.prompt||'').slice(0,30))}<br><small class="psub">${E(x.every==='interval'?(x.minutes+'분마다'):((x.every==='weekly'?'매주 ':'매일 ')+(x.time||'')))}</small></span></div>`).join(''):'<p class="psub">아직 없어요. LEO 대화에서 “매일 아침 9시에 오늘 일정 정리해 줘”처럼 말하면 등록할 수 있어요.</p>'}
+   <div class="prow" style="justify-content:flex-end;margin-top:14px"><button class="pbtn" id="lGo">LEO 대화 열기</button><button class="pbtn pri" id="lS">저장</button></div>`;
   const q=s=>box.querySelector(s);
-  q('#lS').onclick=async()=>{ const r=await POST('/api/leo',{name:q('#lN').value.trim()||'레오',emoji:q('#lE').value.trim()||'🦁',color:q('#lC').value,about:q('#lA').value,
-    tools:{browser:q('#lB').checked,computer:q('#lM').checked,github:q('#lG').checked}}); window.NEO_leoSaved&&NEO_leoSaved(r); toast('레오 설정을 저장했어요'); };
+  q('#lS').onclick=async()=>{ const r=await POST('/api/leo',{name:q('#lN').value.trim()||'LEO',emoji:q('#lE').value.trim()||'🦁',color:q('#lC').value,about:q('#lA').value,
+    tools:{browser:q('#lB').checked,computer:q('#lM').checked,github:q('#lG').checked}}); window.NEO_leoSaved&&NEO_leoSaved(r); toast('LEO 설정을 저장했어요'); };
   q('#lGo').onclick=()=>{ $('#setSheet').classList.remove('show'); window.openLeo&&openLeo(); }; };
 PAGES.computer=box=>{ const den=get('cu_denied',[])||[], mac=/Mac/.test(navigator.platform);
   box.innerHTML=`  ${row('컴퓨터 사용 활성화','허용하면 AI가 화면을 보고 마우스·키보드로 이 컴퓨터의 앱을 다룰 수 있어요. 결제·전송·비밀번호 입력은 하지 않아요.'+(mac?' 처음에는 맥 시스템 설정 → 개인정보 보호 및 보안 → <b>손쉬운 사용</b>과 <b>화면 기록</b>에서 NEO를 허용해야 해요.':''),sw('cuOn',get('cu_on',false)))}
@@ -237,7 +237,7 @@ function decorateComposer(c){ const crow=c.querySelector('.crow'); if(!crow||cro
 new MutationObserver(()=>document.querySelectorAll('.composer').forEach(decorateComposer)).observe(document.body,{childList:true,subtree:true});
 document.querySelectorAll('.composer').forEach(decorateComposer);
 
-/* ---------------- 채팅 안 차트 · 다이어그램 · 레오 할 일 ---------------- */
+/* ---------------- 채팅 안 차트 · 다이어그램 · LEO 할 일 ---------------- */
 let MM=null;
 function mermaidLib(){ if(!MM) MM=new Promise((ok,no)=>{ const s=document.createElement('script'); s.src='https://cdn.jsdelivr.net/npm/mermaid@10.9.1/dist/mermaid.min.js'; s.onload=()=>{ const dark=matchMedia('(prefers-color-scheme: dark)').matches&&document.documentElement.dataset.theme!=='light'||document.documentElement.dataset.theme==='dark';
   mermaid.initialize({startOnLoad:false,theme:dark?'dark':'neutral',securityLevel:'strict',fontFamily:'-apple-system,"Segoe UI",sans-serif'}); ok(window.mermaid); }; s.onerror=no; document.head.appendChild(s); }); return MM; }
@@ -267,9 +267,9 @@ async function hydrateBlocks(){ for(const cb of document.querySelectorAll('.cb:n
     else if(/^mermaid$/i.test(lang)){ if(get('feat_charts',true)===false) continue; const M=await mermaidLib(); const {svg}=await M.render('pmm'+(++MMN),code); const w=document.createElement('div'); w.className='pviz'; w.innerHTML=svg; cb.replaceWith(w); w.appendChild(srcToggle(code,'mermaid')); }
     else { const t=JSON.parse(code); const w=document.createElement('div'); w.className='pleo';
       const every={daily:'매일 '+(t.time||''),weekly:'매주 '+(t.days||[]).map(d=>'월화수목금토일'[d]).join('·')+' '+(t.time||''),interval:(t.minutes||60)+'분마다'}[t.every]||'';
-      w.innerHTML=`<div class="pleo-h">🦁 레오에게 맡길 할 일</div><b>${E(t.title||'할 일')}</b><span>${E(every)}</span><p>${E(t.prompt||'')}</p><div><button class="pbtn pri">할 일로 등록</button><button class="pbtn">괜찮아요</button></div>`;
+      w.innerHTML=`<div class="pleo-h">🦁 LEO에게 맡길 할 일</div><b>${E(t.title||'할 일')}</b><span>${E(every)}</span><p>${E(t.prompt||'')}</p><div><button class="pbtn pri">할 일로 등록</button><button class="pbtn">괜찮아요</button></div>`;
       const [ok,no]=w.querySelectorAll('button'); ok.onclick=async()=>{ const r=await POST('/api/schedules',{task:{title:t.title,prompt:t.prompt,every:t.every||'daily',time:t.time||'09:00',days:t.days||[0,1,2,3,4],minutes:t.minutes||60,model:'cloud:meeting',enabled:true,leo:true}});
-        if(r.ok===false){ toast(r.error||'등록하지 못했어요'); return; } w.innerHTML=`<div class="pleo-h">🦁 레오가 맡았어요</div><b>${E(t.title||'')}</b><span>${E(every)} · 결과는 레오 대화에 올라와요</span>`; };
+        if(r.ok===false){ toast(r.error||'등록하지 못했어요'); return; } w.innerHTML=`<div class="pleo-h">🦁 LEO가 맡았어요</div><b>${E(t.title||'')}</b><span>${E(every)} · 결과는 LEO 대화에 올라와요</span>`; };
       no.onclick=()=>w.remove(); cb.replaceWith(w); }
   }catch(e){ /* 그리지 못하면 코드 그대로 둔다 */ } } }
 function srcToggle(code,lang){ const b=document.createElement('button'); b.className='pvsrc'; b.textContent='코드 보기'; b.onclick=()=>{ let p=b.nextSibling; if(p&&p.tagName==='PRE'){ p.remove(); b.textContent='코드 보기'; return; } p=document.createElement('pre'); p.textContent=code; b.after(p); b.textContent='코드 숨기기'; }; return b; }

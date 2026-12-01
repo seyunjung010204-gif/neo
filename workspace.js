@@ -53,7 +53,7 @@ const XI={leo:'<svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentCol
   image:'<svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="9" cy="10" r="1.8"/><path d="M21 16l-5-5-9 9"/></svg>',
   study:'<svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M2 9l10-5 10 5-10 5z"/><path d="M6 11v5c3 2.5 9 2.5 12 0v-5M22 9v6"/></svg>'};
 const nav=document.createElement('nav'); nav.className='wsnav';
-nav.innerHTML=[['new','i-new','새로 만들기'],['leo','','레오'],['search','i-search','검색'],['image','','이미지'],['study','','학습'],['projects','i-proj','프로젝트'],['artifacts','i-art','아티팩트'],
+nav.innerHTML=[['new','i-new','새로 만들기'],['leo','','LEO'],['search','i-search','검색'],['image','','이미지'],['study','','학습'],['projects','i-proj','프로젝트'],['artifacts','i-art','아티팩트'],
   ['sched','i-clock','예약됨'],['plugins','i-plug','플러그인'],['cloud','i-cloud','클라우드']]
   .map(([k,i,t])=>`<button data-nav="${k}">${i?`<svg class="i"><use href="#${i}"/></svg>`:XI[k]}<span>${t}</span>${k==='cloud'?'<em id="wsCloudDot"></em>':''}${k==='leo'?'<em id="leoDot"></em>':''}</button>`).join('');
 side.querySelector('.searchbox').before(nav);
@@ -512,34 +512,34 @@ const _sm=setModel; window.setModel=function(m,q){ _sm(m,q); drawInfo(); };
 const _open=openConv; window.openConv=async function(id){ await _open(id); const c=convList.find(x=>x.id===id); if(c&&c.project&&WS.proj&&WS.proj!==c.project){ WS.proj=c.project; store.set('ws_proj',c.project); renderConvs(); } };
 })();
 
-/* ---------- 레오 · 이미지 · 학습 ---------- */
+/* ---------- LEO · 이미지 · 학습 ---------- */
 (function(){
 const jget=async u=>{ try{ return await (await api(u)).json(); }catch(e){ return null; } };
 const jp=async(u,b)=>{ try{ return await (await api(u,{method:'POST',body:JSON.stringify(b||{})})).json(); }catch(e){ return {error:String(e)}; } };
 let LEO=null;
 async function leoInfo(seen){ try{ LEO=await jget('/api/leo'+(seen?'?seen=1':'')); }catch(e){} const d=document.getElementById('leoDot'); if(d) d.className=LEO&&LEO.unread?'wsdot':''; return LEO; }
 window.openLeo=async function(){ await leoInfo(true); await openConv('leo'); };
-setInterval(async()=>{ const was=LEO&&LEO.unread; await leoInfo(); if(LEO&&LEO.unread&&!was&&!(conv&&conv.id==='leo')) toast((LEO.emoji||'🦁')+' '+(LEO.name||'레오')+'가 할 일을 마치고 보고했어요'); },60000);
+setInterval(async()=>{ const was=LEO&&LEO.unread; await leoInfo(); if(LEO&&LEO.unread&&!was&&!(conv&&conv.id==='leo')) toast((LEO.emoji||'🦁')+' '+(LEO.name||'LEO')+'가 할 일을 마치고 보고했어요'); },60000);
 leoInfo();
 function leoEdit(){ const v=LEO||{}; const t=v.tools||{};
-  const b=document.createElement('div'); b.className='pmini'; b.innerHTML=`<div class="pmini-p"><h3>${esc(v.name||'레오')} 설정</h3>
+  const b=document.createElement('div'); b.className='pmini'; b.innerHTML=`<div class="pmini-p"><h3>${esc(v.name||'LEO')} 설정</h3>
    <p class="psub">항상 켜져 있는 개인 에이전트예요. 맡긴 할 일을 정해진 시각에 처리해 이 대화에 보고해요 (NEO가 켜져 있을 때).</p>
-   <label class="pl">이름</label><input id="lN" value="${esc(v.name||'레오')}">
+   <label class="pl">이름</label><input id="lN" value="${esc(v.name||'LEO')}">
    <label class="pl">모습</label><div style="display:flex;gap:8px;align-items:center"><input id="lE" value="${esc(v.emoji||'🦁')}" style="width:70px"><input id="lC" type="color" value="${esc(v.color||'#8B5CF6')}" style="width:60px;height:34px;padding:2px"></div>
    <label class="pl">연결한 도구</label>
    <div class="opt"><span>브라우저</span><input type="checkbox" class="sw" id="lB" ${t.browser?'checked':''}></div>
    <div class="opt"><span>컴퓨터 사용<br><small class="psub">설정 → 컴퓨터 사용도 켜져 있어야 해요</small></span><input type="checkbox" class="sw" id="lM" ${t.computer?'checked':''}></div>
    <div class="opt"><span>GitHub</span><input type="checkbox" class="sw" id="lG" ${t.github?'checked':''}></div>
-   <label class="pl">레오에게 바라는 점</label><textarea id="lA" rows="3" placeholder="예: 아침엔 짧게, 수업·과제 일정 위주로 챙겨 줘">${esc(v.about||'')}</textarea>
+   <label class="pl">LEO에게 바라는 점</label><textarea id="lA" rows="3" placeholder="예: 아침엔 짧게, 수업·과제 일정 위주로 챙겨 줘">${esc(v.about||'')}</textarea>
    <div class="prow"><button class="pbtn" data-x>취소</button><button class="pbtn pri" id="lS">저장</button></div></div>`;
   document.body.appendChild(b); b.onclick=e=>{ if(e.target===b) b.remove(); }; b.querySelector('[data-x]').onclick=()=>b.remove();
-  b.querySelector('#lS').onclick=async()=>{ const q=s=>b.querySelector(s); LEO=Object.assign(LEO||{},await jp('/api/leo',{name:q('#lN').value.trim()||'레오',emoji:q('#lE').value.trim()||'🦁',color:q('#lC').value,about:q('#lA').value,
-    tools:{browser:q('#lB').checked,computer:q('#lM').checked,github:q('#lG').checked}})); b.remove(); toast('저장했어요 · 다음부터는 설정 → 레오에서 바꿀 수 있어요'); const o=document.querySelector('.leohd'); if(o) o.remove(); deco(); }; }
+  b.querySelector('#lS').onclick=async()=>{ const q=s=>b.querySelector(s); LEO=Object.assign(LEO||{},await jp('/api/leo',{name:q('#lN').value.trim()||'LEO',emoji:q('#lE').value.trim()||'🦁',color:q('#lC').value,about:q('#lA').value,
+    tools:{browser:q('#lB').checked,computer:q('#lM').checked,github:q('#lG').checked}})); b.remove(); toast('저장했어요 · 다음부터는 설정 → LEO에서 바꿀 수 있어요'); const o=document.querySelector('.leohd'); if(o) o.remove(); deco(); }; }
 window.NEO_leoSaved=v=>{ LEO=Object.assign(LEO||{},v); const o=document.querySelector('.leohd'); if(o) o.remove(); deco(); };
 window.NEO_leo=()=>LEO;
 function deco(){ const v=document.getElementById('view'); if(!v) return;
   if(conv&&conv.id==='leo'&&LEO&&!LEO.setup&&!v.querySelector('.leohd')){ const h=document.createElement('div'); h.className='leohd'; h.style.setProperty('--lc',LEO.color||'#8B5CF6');
-    const ts=LEO.tasks||[]; h.innerHTML=`<div class="leoav">${esc(LEO.emoji||'🦁')}</div><div class="lm"><b>${esc(LEO.name||'레오')}</b><span>항상 켜져 있는 개인 에이전트 · 할 일을 맡기면 정해진 시각에 처리하고 여기서 보고해요</span>
+    const ts=LEO.tasks||[]; h.innerHTML=`<div class="leoav">${esc(LEO.emoji||'🦁')}</div><div class="lm"><b>${esc(LEO.name||'LEO')}</b><span>항상 켜져 있는 개인 에이전트 · 할 일을 맡기면 정해진 시각에 처리하고 여기서 보고해요</span>
       <div class="leotasks">${ts.length?ts.map(x=>`<i>⏰ ${esc(x.title||x.prompt.slice(0,20))}</i>`).join(''):'<i>맡긴 할 일 없음 · “매일 아침 9시에 오늘 일정 정리해 줘”처럼 말해 보세요</i>'}</div></div><button class="pbtn">설정</button>`;
     h.querySelector('button').onclick=leoEdit; (v.querySelector('.home')||v).prepend(h); }
   const st=(conv&&conv.study)||(!conv&&window.NEO_NEXT&&NEO_NEXT.study);
