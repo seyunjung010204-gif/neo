@@ -753,6 +753,9 @@ def _env():
             if os.path.exists(gb):
                 e["CLAUDE_CODE_GIT_BASH_PATH"] = gb
                 break
+    # 공식 Gemini CLI 는 '신뢰하지 않은 폴더'에서 화면 없이(-p) 실행하면 바로 멈춘다(rc=55).
+    # NEO 작업 폴더는 사용자가 고른 곳이라 신뢰 처리한다. (옛 버전은 이 변수를 무시하므로 안전)
+    e["GEMINI_CLI_TRUST_WORKSPACE"] = "true"
     return osutil.env_path(e)
 
 
