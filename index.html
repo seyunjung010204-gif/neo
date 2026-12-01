@@ -501,6 +501,10 @@ pre.diff .dc{color:#7a6ff0}pre.diff .dh{color:var(--text2,#888)}pre.diff .df{fon
 #termOut{flex:1;overflow:auto;margin:0;padding:10px 12px;background:#0f1115;color:#d7dae0;font:12.5px/1.5 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;white-space:pre-wrap;word-break:break-all}
 #termOut .tc{color:#7ee787}#termOut .te{color:#ff7b72}#termOut .td{color:#8b949e}
 .dr-cwd{font:12px ui-monospace,Menlo,Consolas,monospace;color:var(--sub);padding:6px 12px 0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.insl{display:block;font-size:13px;font-weight:600;margin:12px 0 5px}
+.inst{width:100%;box-sizing:border-box;border:0;border-radius:9px;background:var(--fill);padding:9px 11px;font:inherit;font-size:13.5px;color:var(--text);resize:vertical;outline:0}
+.inst:focus{box-shadow:0 0 0 3px var(--accent-soft)}
+.fins{margin-left:6px;font-size:12px;padding:3px 8px;border-radius:7px;color:var(--sub)}.fins:hover{background:var(--fill2);color:var(--text)}
 </style>
 </head>
 <body>
@@ -596,6 +600,7 @@ pre.diff .dc{color:#7a6ff0}pre.diff .dh{color:var(--text2,#888)}pre.diff .df{fon
   <h3>설정</h3>
   <div class="opt"><span>NEO 버전<br><small id="verHint" style="color:var(--text2,#888);font-size:12px">확인 중…</small></span><button class="pbtn" id="updChk">업데이트 확인</button></div>
   <div class="opt"><span>화면 모드</span><div class="seg" id="themeSeg" style="margin:0"><button data-t="">자동</button><button data-t="light">라이트</button><button data-t="dark">다크</button></div></div>
+  <div class="opt"><span>지침 · 기억<br><small style="color:var(--sub)">모든 대화·프로젝트별 지침, AI가 기억하는 내용</small></span><button class="pbtn" id="insBtn">열기…</button></div>
   <div class="opt"><span>터미널에서 폴더 작업</span><button class="pbtn" id="ccBtn">열기…</button></div>
   <div class="opt"><span>메모리 비우기</span><button class="pbtn" id="unloadBtn">비우기</button></div>
   <div class="opt ai-row ai-head"><span>AI</span><em>모델</em><em>사고 정도</em></div>
@@ -627,6 +632,17 @@ pre.diff .dc{color:#7a6ff0}pre.diff .dh{color:var(--text2,#888)}pre.diff .df{fon
   <p>여러 파일을 직접 읽고 고치는 작업은 터미널에서 합니다. 작업할 폴더를 적어 주세요.</p>
   <input id="ccFolder" value="~/Desktop">
   <div class="prow"><button class="pbtn" id="ccCancel">취소</button><button class="pbtn pri" id="ccGo">열기</button></div>
+</div></div>
+<div class="sheet" id="insSheet"><div class="panel" style="width:min(560px,94vw)">
+  <h3>지침 · 기억</h3>
+  <p style="margin:0 0 10px;color:var(--sub);font-size:13px">모든 AI(Claude·ChatGPT·Gemini·Nexus·로컬)가 답할 때마다 읽어요.</p>
+  <label class="insl">모든 대화에 적용할 지침</label>
+  <textarea id="insGlobal" class="inst" rows="5" placeholder="예: 항상 한국어로, 결론부터 짧게. 표가 어울리면 표로 정리."></textarea>
+  <div id="insProjWrap"><label class="insl">이 프로젝트 지침 <small id="insProjFile" style="color:var(--sub)"></small></label>
+  <textarea id="insProject" class="inst" rows="5" placeholder="예: 이 폴더는 졸업 프로젝트. Python 3.11, 테스트는 pytest. 보고서 문체는 '~다'."></textarea></div>
+  <label class="insl">기억 <small style="color:var(--sub)">— 대화에서 “기억해 줘”라고 하면 여기에 저장돼요. 직접 고치거나 지워도 돼요.</small></label>
+  <textarea id="insMemory" class="inst" rows="6" placeholder="- 나는 교통공학 전공 대학생이다"></textarea>
+  <div class="prow"><button class="pbtn" id="insCancel">취소</button><button class="pbtn pri" id="insSave">저장</button></div>
 </div></div>
 <div class="toast" id="toast"></div>
 <div class="lightbox" id="lightbox"><img></div>
@@ -696,7 +712,8 @@ function drawFolder(){ if(!composer) return; const bar=composer.querySelector('.
     s.innerHTML=`<svg class="i"><use href="#i-folder"/></svg><span class="fp"></span><b title="폴더 해제">✕</b>`;
     const segs=prettyPath(folder).replace(/\/$/,'').split('/');
     s.querySelector('.fp').textContent=(segs.length>3?'…/':'')+segs.slice(-2).join('/');
-    s.querySelector('b').onclick=()=>setFolder(''); s.onclick=e=>{ if(e.target.tagName!=='B') pickFolder(); }; bar.appendChild(s); }
+    s.querySelector('b').onclick=()=>setFolder(''); s.onclick=e=>{ if(e.target.tagName!=='B') pickFolder(); }; bar.appendChild(s);
+    const ib=document.createElement('button'); ib.className='fins'; ib.textContent='프로젝트 지침'; ib.title='이 폴더에서 일할 때 AI가 따를 지침'; ib.onclick=()=>openIns(true); bar.appendChild(ib); }
   else { const b=document.createElement('button'); b.className='fpick'; b.innerHTML=`<svg class="i"><use href="#i-folder"/></svg>작업 폴더 선택`;
     b.title='폴더를 고르면 그 안의 파일을 읽고 고치고 새로 만들 수 있어요'; b.onclick=pickFolder; bar.appendChild(b); } }
 const caps = m => isCloud(m) ? ['tools','vision'] : (MODELS.find(x=>x.name===m)||{}).caps||[];
@@ -863,9 +880,9 @@ function makeComposer(){
   const ta=n.querySelector('textarea'), send=n.querySelector('.send'), fi=n.querySelector('input[type=file]');
   const grow=()=>{ta.style.height='auto';ta.style.height=Math.min(ta.scrollHeight,240)+'px'; refreshSend();};
   ta.addEventListener('input',grow);
-  ta.addEventListener('keydown',e=>{ if(mentionKey(e,ta)) return; if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){e.preventDefault(); busy?stop():submit();} });
+  ta.addEventListener('keydown',e=>{ if(mentionKey(e,ta)) return; if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){e.preventDefault(); sendOrStop();} });
   ta.addEventListener('input',()=>mentionCheck(ta)); ta.addEventListener('blur',()=>setTimeout(mentionClose,150));
-  send.onclick=()=> busy?stop():submit();
+  send.onclick=sendOrStop;
   n.querySelector('.attach').onclick=()=>fi.click();
   fi.onchange=async()=>{ await addFiles(fi.files); fi.value=''; };
   ta.addEventListener('paste',e=>{ const fs=[...(e.clipboardData?.files||[])]; if(fs.length){ e.preventDefault(); addFiles(fs); } });
@@ -874,17 +891,33 @@ function makeComposer(){
   n.addEventListener('drop',e=>{e.preventDefault();n.classList.remove('drop');addFiles(e.dataTransfer.files)});
   n.ta=ta; n.send=send; return n;
 }
-function refreshSend(){ if(!composer) return; const s=composer.send;
-  s.innerHTML=busy?ic('stop'):ic('up'); s.title=busy?'멈추기':'보내기 (Enter)';
-  s.classList.toggle('off', !busy && !composer.ta.value.trim() && !pending.length); }
+function refreshSend(){ if(!composer) return; const s=composer.send, has=!!(composer.ta.value.trim()||pending.length), cut=busy&&has;
+  s.innerHTML=busy&&!has?ic('stop'):ic('up'); s.title=cut?'끼어들기 — 지금 답을 멈추고 이 말로 이어가요 (Enter)':busy?'멈추기':'보내기 (Enter)';
+  s.classList.toggle('off', !busy && !has); }
+// 답변 중: 입력 칸이 비었으면 멈추기, 글이 있으면 끼어들기(지금까지 나온 답은 남기고 새 말로 이어감)
+async function sendOrStop(){ if(!busy) return submit(); const has=composer.ta.value.trim()||pending.length; const c=conv; stop(c);
+  if(!has) return; for(let i=0;i<200&&RUNS[c.id];i++) await new Promise(r=>setTimeout(r,50));
+  const last=c.messages[c.messages.length-1]; if(last&&last.role==='assistant'&&last.parts){ const t=last.parts.find(p=>p.type==='text'&&p.text==='*멈췄어요.*'); if(t) t.text='*(끼어들어서 멈춤)*'; }
+  if(conv===c) submit(); }
 const shrink=f=>new Promise(res=>{const img=new Image();img.onload=()=>{const k=Math.min(1,1600/Math.max(img.width,img.height));
   const c=document.createElement('canvas');c.width=img.width*k;c.height=img.height*k;c.getContext('2d').drawImage(img,0,0,c.width,c.height);
   res(c.toDataURL('image/jpeg',.9));URL.revokeObjectURL(img.src)};img.src=URL.createObjectURL(f)});
 async function addFiles(list){
   for(const f of list){
     if(f.type.startsWith('image/')){ pending.push({name:f.name||'캡처',image:await shrink(f)}); continue; }
-    if(f.size>300000){ toast(`${f.name} — 텍스트 파일은 300KB까지 넣을 수 있어요`); continue; }
-    pending.push({name:f.name,text:await f.text()});
+    const ext=(f.name.split('.').pop()||'').toLowerCase();
+    const TEXTY=/^(txt|md|csv|tsv|json|py|js|ts|tsx|jsx|html|htm|css|java|c|cpp|h|cs|go|rs|rb|php|sql|yml|yaml|xml|sh|ps1|bat|ini|toml|log|r|m|swift|kt|tex|srt)$/;
+    if(TEXTY.test(ext) || (!ext && f.size<300000) || f.type.startsWith('text/')){
+      if(f.size>1500000){ toast(`${f.name} — 텍스트 파일은 1.5MB까지 넣을 수 있어요`); continue; }
+      const t=await f.text(); pending.push({name:f.name,text:t.length>60000?t.slice(0,60000)+'\n…(이하 생략)':t}); continue; }
+    if(f.size>40e6){ toast(`${f.name} — 40MB 이하 파일만 붙일 수 있어요`); continue; }
+    const item={name:f.name,text:'',loading:true}; pending.push(item); drawFiles();
+    try{ const data=await new Promise((ok,no)=>{ const r=new FileReader(); r.onload=()=>ok(String(r.result).split(',')[1]||''); r.onerror=no; r.readAsDataURL(f); });
+      const j=await (await api('/api/attach',{method:'POST',body:JSON.stringify({name:f.name,data})})).json();
+      if(!j.ok) throw new Error(j.error||'실패');
+      item.path=j.path; item.text=j.text ? j.text : `(이 파일은 글자를 바로 꺼낼 수 없는 형식이에요. 원본 파일 위치: ${j.path} — 필요하면 이 파일을 직접 열어서 확인해 주세요)`;
+    }catch(e){ pending.splice(pending.indexOf(item),1); toast(`${f.name} — 붙이지 못했어요 (${e.message})`); }
+    delete item.loading;
   }
   drawFiles();
   if(pending.some(p=>p.image) && !caps(model).includes('vision')){
@@ -895,7 +928,7 @@ async function addFiles(list){
 }
 function drawFiles(){ const box=composer.querySelector('.files'); box.innerHTML='';
   pending.forEach((f,i)=>{ const s=document.createElement('span'); s.className='file';
-    s.innerHTML=(f.image?`<img src="${f.image}">`:ic('doc'))+`<span class="fn"></span><b>✕</b>`;
+    s.innerHTML=(f.image?`<img src="${f.image}">`:f.loading?'<span class="spin"></span>':ic('doc'))+`<span class="fn"></span><b>✕</b>`;
     s.querySelector('.fn').textContent=f.name; s.querySelector('b').onclick=()=>{pending.splice(i,1);drawFiles()}; box.appendChild(s); });
   refreshSend(); }
 
@@ -1039,9 +1072,10 @@ function scrollDown(force){ const s=$('#scroll'); if(force||s.scrollHeight-s.scr
 /* ---------------- send / stream ---------------- */
 function submit(){
   const text=composer.ta.value.trim(); if(!text && !pending.length) return;
+  if(pending.some(f=>f.loading)){ toast('파일을 읽는 중이에요. 잠시만요'); return; }
   const texts=pending.filter(f=>!f.image), imgs=pending.filter(f=>f.image);
   let content=text || (imgs.length?'이 이미지를 보고 처리해줘.':'');
-  if(texts.length) content+='\n\n'+texts.map(f=>`[첨부 파일: ${f.name}]\n\`\`\`\n${f.text}\n\`\`\``).join('\n\n');
+  if(texts.length) content+='\n\n'+texts.map(f=>`[첨부 파일: ${f.name}]${f.path?` (원본: ${f.path})`:''}\n\`\`\`\n${f.text}\n\`\`\``).join('\n\n');
   const display=text+(texts.length?'\n\n'+texts.map(f=>'· '+f.name).join('\n'):'');
   if(!conv) conv={id:'c'+Date.now().toString(36)+Math.random().toString(36).slice(2,6), title:(text||pending[0].name).slice(0,40), messages:[], folder, kind};
   const um={role:'user',content,display}; if(imgs.length) um.images=imgs.map(f=>f.image.split(',')[1]);
@@ -1125,6 +1159,16 @@ async function generate(C=conv, opt={}){
   await save(C);
 }
 
+
+/* ---------------- 지침 · 기억 ---------------- */
+async function openIns(focusProject){ $('#setSheet').classList.remove('show');
+  const j=await (await api('/api/instructions?folder='+encodeURIComponent(folder||''))).json();
+  $('#insGlobal').value=j.global||''; $('#insMemory').value=j.memory||''; $('#insProject').value=j.project||'';
+  $('#insProjWrap').style.display=folder?'':'none'; $('#insProjFile').textContent=j.project_file?'— '+prettyPath(j.project_file):'';
+  $('#insSheet').classList.add('show'); (focusProject&&folder?$('#insProject'):$('#insGlobal')).focus(); }
+$('#insBtn').onclick=()=>openIns(false); $('#insCancel').onclick=()=>$('#insSheet').classList.remove('show');
+$('#insSave').onclick=async()=>{ const b={global:$('#insGlobal').value, memory:$('#insMemory').value}; if(folder){ b.folder=folder; b.project=$('#insProject').value; }
+  const r=await (await api('/api/instructions',{method:'POST',body:JSON.stringify(b)})).json(); $('#insSheet').classList.remove('show'); toast(r.ok?'저장했어요. 다음 답변부터 적용돼요':'저장하지 못했어요'); };
 
 /* ---------------- 오른쪽 서랍: 사이드 채팅 · 내장 터미널 ---------------- */
 let DRAWER='', SIDE=null;

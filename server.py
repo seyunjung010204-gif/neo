@@ -292,6 +292,9 @@ def system_prompt(skill_dir, tools, work, user_folder=False, kind="chat", hint="
     profile = CONFIG / "CLAUDE.md"
     if profile.exists():
         parts.append(profile.read_text(encoding="utf-8"))
+    mem = memory_text()
+    if mem:
+        parts.append("# 사용자에 대해 기억하고 있는 것\n" + mem)
     if kind == "code":
         parts.append(CODE_PROMPT.format(work=work))
         for name in ("CLAUDE.md", "AGENTS.md"):
@@ -875,12 +878,47 @@ def datetime_now():
     return time.strftime("%Y-%m-%d")
 
 
-def profile_text(limit=3000):
+MEMORY = CONFIG / "MEMORY.md"     # NEO 가 기억하는 사용자 정보 (설정 → 지침·기억 에서 보고 고친다)
+MEM_ASK = re.compile(r"기억해|기억\s*해\s*줘|기억하고|잊지\s*마|앞으로(는)?\s.{0,40}(해|줘|말아|하지)|remember (that|this|me)", re.I)
+
+
+def memory_text(limit=3000):
+    try:
+        t = MEMORY.read_text(encoding="utf-8").strip()
+    except OSError:
+        return ""
+    return t[-limit:]
+
+
+def remember_from(text):
+    """사용자가 '기억해 줘' 라고 한 말에서 기억할 내용을 한두 줄로 뽑아 MEMORY.md 에 더한다. 뽑은 줄을 돌려준다."""
+    prompt = ("다음은 사용자가 AI 비서에게 한 말이다. 앞으로 모든 대화에서 기억해야 할 사실·선호·규칙만 뽑아 "
+              "'- '로 시작하는 짧은 한국어 문장 1~3줄로 써라. 기억할 게 없으면 NONE 한 단어만 써라. 다른 말은 쓰지 마라.\n\n"
+              f"사용자의 말:\n{text[:2000]}")
+    try:
+        out = (ask_any(prompt, timeout=60) or "").strip()
+    except Exception:
+        return []
+    lines = [l.strip() for l in out.splitlines() if l.strip().startswith("- ")][:3]
+    if not lines or out.upper().startswith("NONE"):
+        return []
+    MEMORY.parent.mkdir(parents=True, exist_ok=True)
+    old = memory_text(100000)
+    new = [l for l in lines if l not in old]
+    if new:
+        MEMORY.write_text((old + "\n" if old else "") + "\n".join(new) + "\n", encoding="utf-8")
+    return new
+
+
+def profile_text(limit=6000):
     """오프라인 전용 문장을 뺀 사용자 프로필 (온라인 AI에게도 같은 규칙을 준다)."""
     st = cloud.settings()
     head = f"- 너(이 앱의 AI 비서)의 이름은 '{st.get('assistant_name') or 'Neo'}'이다. 자기소개를 할 때 이 이름을 쓴다."
     if st.get("user_name"):
         head += f"\n- 사용자의 이름은 '{st['user_name']}'이다. 부를 때는 '{st['user_name']}님'이라고 부른다."
+    mem = memory_text()
+    if mem:
+        head += "\n\n[사용자에 대해 기억하고 있는 것 — 답할 때 자연스럽게 반영한다]\n" + mem
     f = CONFIG / "CLAUDE.md"
     if not f.exists():
         return head
@@ -1837,6 +1875,16 @@ class H(BaseHTTPRequestHandler):
                                        for m in tags.get("models", [])])
             except Exception:
                 return self.send_json([])
+        if p == "/api/instructions":
+            q = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+            folder = os.path.expanduser((q.get("folder") or [""])[0])
+            g = CONFIG / "CLAUDE.md"
+            out = {"global": g.read_text(encoding="utf-8") if g.exists() else "", "memory": memory_text(100000),
+                   "project": "", "project_file": ""}
+            if folder and os.path.isdir(folder):
+                f = next((Path(folder) / n for n in RULE_FILES if (Path(folder) / n).is_file()), Path(folder) / "NEO.md")
+                out.update(project_file=str(f), project=f.read_text(encoding="utf-8", errors="replace") if f.exists() else "")
+            return self.send_json(out)
         if p == "/api/isdir":
             q = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query).get("p", [""])[0]
             return self.send_json({"ok": bool(q) and os.path.isdir(os.path.expanduser(q))})
@@ -2118,6 +2166,35 @@ class H(BaseHTTPRequestHandler):
                 return self.send_json({"items": []})
             out = ask_any(datamove.MEMORY_PROMPT.format(profile=profile_text(), text="\n\n".join(texts)[:30000]), timeout=240)
             return self.send_json({"items": datamove.extract_json_list(out)})
+        if self.path == "/api/instructions":
+            b = self.body()
+            CONFIG.mkdir(parents=True, exist_ok=True)
+            if isinstance(b.get("global"), str):
+                (CONFIG / "CLAUDE.md").write_text(b["global"].strip() + "\n", encoding="utf-8")
+            if isinstance(b.get("memory"), str):
+                MEMORY.write_text(b["memory"].strip() + ("\n" if b["memory"].strip() else ""), encoding="utf-8")
+            folder = os.path.expanduser(b.get("folder") or "")
+            if isinstance(b.get("project"), str) and folder and os.path.isdir(folder):
+                f = next((Path(folder) / n for n in RULE_FILES if (Path(folder) / n).is_file()), Path(folder) / "NEO.md")
+                if b["project"].strip() or f.exists():
+                    f.write_text(b["project"].strip() + "\n", encoding="utf-8")
+            return self.send_json({"ok": True})
+        if self.path == "/api/attach":
+            # 대화에 붙인 파일(PDF·워드·엑셀·PPT 등): 보관해 두고 글자를 꺼내 돌려준다 → 어떤 AI든 내용을 읽을 수 있다
+            b = self.body()
+            name = re.sub(r'[\\/:*?"<>|]+', "_", os.path.basename(b.get("name") or "file"))[:120] or "file"
+            d = WORK / "_attach" / time.strftime("%Y%m%d-%H%M%S")
+            d.mkdir(parents=True, exist_ok=True)
+            f = d / name
+            try:
+                f.write_bytes(base64.b64decode(b.get("data") or ""))
+            except Exception:
+                return self.send_json({"ok": False, "error": "파일을 받지 못했어요"})
+            try:
+                text = extract_text(f) if f.suffix.lower() in (".pdf", ".docx", ".xlsx", ".pptx", ".ipynb") else ""
+            except Exception as e:
+                text = ""
+            return self.send_json({"ok": True, "path": str(f), "text": (text or "")[:60000]})
         if self.path == "/api/memory-save":
             items = [str(x).strip() for x in self.body().get("items") or [] if str(x).strip()]
             if items:
@@ -2396,8 +2473,19 @@ class H(BaseHTTPRequestHandler):
             work.mkdir(parents=True, exist_ok=True)
         last = next((m for m in reversed(d.get("messages", [])) if m.get("role") == "user"), {})
         before = checkpoints.create(work, "요청 전: " + (last.get("content") or "")[:120]) if work.is_dir() else None
+        mem = {}
+        ask = (last.get("content") or "").split("\n\n[첨부 파일:")[0]
+        mt = threading.Thread(target=lambda: mem.update(v=remember_from(ask)), daemon=True) if MEM_ASK.search(ask) else None
+        if mt:
+            mt.start()
         try:
             self._chat(d)
+            if mt and getattr(self, "_streamed", False):
+                mt.join(timeout=60)
+                if mem.get("v"):
+                    self.emit({"badge": "기억했어요: " + " / ".join(x[2:] for x in mem["v"])})
+        except (BrokenPipeError, ConnectionResetError):
+            pass
         finally:
             if getattr(self, "_streamed", False) and work.is_dir():
                 after = checkpoints.create(work, "요청 후: " + (last.get("content") or "")[:120])
