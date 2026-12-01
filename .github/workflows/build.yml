@@ -42,9 +42,6 @@ jobs:
           & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" "/DMyVersion=$ver" installer.iss
       - uses: actions/upload-artifact@v5
         with: { name: NEO-Windows, path: Output/NEO-Setup.exe }
-      - if: startsWith(github.ref, 'refs/tags/v')
-        uses: softprops/action-gh-release@v2
-        with: { files: Output/NEO-Setup.exe }
 
   mac:
     strategy:
@@ -81,10 +78,6 @@ jobs:
         with:
           name: NEO-mac-${{ matrix.label }}
           path: NEO-mac-${{ matrix.label }}.zip
-      - if: startsWith(github.ref, 'refs/tags/v')
-        uses: softprops/action-gh-release@v2
-        with:
-          files: NEO-mac-${{ matrix.label }}.zip
 
   # 자동 업데이트용 코드 묶음 — 설치된 앱이 이것만 받아 새 버전으로 바꾼다 (파이썬·글꼴 제외)
   update:
@@ -105,10 +98,26 @@ jobs:
           python3 -c "import json;d=json.load(open('whatsnew.json'));print('## 업데이트 내용\n'+'\n'.join('- '+n for n in d['notes']))" > RELEASE_BODY.md 2>/dev/null || echo "NEO 업데이트" > RELEASE_BODY.md
       - uses: actions/upload-artifact@v5
         with: { name: neo-update, path: "neo-update.zip*" }
-      - if: startsWith(github.ref, 'refs/tags/v')
-        uses: softprops/action-gh-release@v2
+      - uses: actions/upload-artifact@v5
+        with: { name: release-body, path: RELEASE_BODY.md }
+
+  # 모든 파일이 다 만들어진 뒤에 한 번에 릴리스를 만든다.
+  # (예전엔 작업마다 따로 올려서, 빌드 도중엔 '최신 버전'에 파일이 없어 다운로드 링크가 404가 났다)
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [windows, mac, update]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v5
+        with: { path: out, merge-multiple: true }
+      - uses: softprops/action-gh-release@v2
         with:
           files: |
-            neo-update.zip
-            neo-update.zip.sha256
-          body_path: RELEASE_BODY.md
+            out/NEO-Setup.exe
+            out/NEO-mac-AppleSilicon.zip
+            out/NEO-mac-Intel.zip
+            out/neo-update.zip
+            out/neo-update.zip.sha256
+          body_path: out/RELEASE_BODY.md
+          fail_on_unmatched_files: true
+          make_latest: true
