@@ -1148,6 +1148,21 @@ def work_from(q):
     return w
 
 
+# 답변 깊이: 검토·수정을 얼마나 반복할지 (Fast → Hard). 기본은 Thorough(지금까지의 동작).
+DEPTHS = {
+    # fact: 사실 검증 AI 수(0=안 함, None=가능한 전원) · design: 코딩 전 설계 회의 · rounds: 코드·문서 검토→수정 최대 횟수 · patient: 느린 AI도 끝까지 기다림
+    "fast":     {"fact": 0,    "design": False, "rounds": 0, "patient": False},
+    "balanced": {"fact": 1,    "design": True,  "rounds": 1, "patient": False},
+    "thorough": {"fact": None, "design": True,  "rounds": 2, "patient": False},
+    "hard":     {"fact": None, "design": True,  "rounds": 3, "patient": True},
+}
+
+
+def depth_of(d):
+    v = (d or {}).get("depth") or cloud.settings().get("depth") or "thorough"
+    return v if v in DEPTHS else "thorough"
+
+
 def fact_check_on():
     """할루시네이션 교차 검증 — 기본은 켜짐, 사용자가 설정에서 끌 수 있다."""
     try:
@@ -1305,7 +1320,8 @@ class CloudRun:
     def verify(self, ctx, text, writer, answer, checkers):
         """다른 AI들이 답의 사실 주장을 교차 검증하고, 문제가 있으면 쓴 AI가 고쳐 답을 바꾼다."""
         checkers = [w for w in checkers if w != writer][:3]
-        if eco_on():
+        lim = DEPTHS[getattr(self, "depth", "thorough")]["fact"]
+        if eco_on() or lim == 1:
             checkers = pick_helpers(checkers, "check", 1)
         if not checkers or not worth_checking(answer) or self.stop.is_set():
             return answer
@@ -1410,7 +1426,9 @@ class CloudRun:
         hist = _hist(msgs)
         ctx = cloud.realtime_context(True)
         ctx += "\n\n[사용자 프로필·답변 규칙 — 반드시 따른다]\n" + profile_text()
-        strict = fact_check_on()
+        self.depth = depth_of(self.d)
+        dp = DEPTHS[self.depth]
+        strict = (fact_check_on() or self.depth == "hard") and dp["fact"] != 0
         if strict:
             ctx += "\n\n" + FACT_RULES
         if cloud.liner_on("claude") or cloud.liner_on("codex"):
@@ -1498,7 +1516,7 @@ class CloudRun:
             jobs = [((w, "의견", ASK_PROMPT.format(ctx=ctx, name=cloud.NAMES[w], others=names(w), strength=cloud.STRENGTH[w],
                                                   hist=hist, text=text, imgs=imgs)), {"timeout": 300, "images": images})
                     for w in members]
-            res = self.parallel(jobs, grace=60, adaptive=True)
+            res = self.parallel(jobs, grace=60, adaptive=not dp["patient"])
             good = [(w, r[0]) for w, r in zip(members, res) if r[1]]
             if not good:
                 if cloud.online(max_age=0):
@@ -1534,14 +1552,17 @@ class CloudRun:
         eco = eco_on() and len(others) > 1
         if eco:
             self.emit({"badge": f"Nexus Eco · 역할 분담 — 실행 {cloud.NAMES[lead]} · " + ("설계" if task in ("code", "task") else "자료 조사") + "·검토를 나눠 맡아요"})
-        if others and task in ("code", "task"):
+        if self.depth != "thorough":
+            self.emit({"badge": f"답변 깊이 · {self.depth.title()} — " + {"fast": "설계·검토를 건너뛰고 바로 실행", "balanced": "검토·수정 1번",
+                                                                       "hard": "검토·수정 최대 3번, 느린 AI도 끝까지 기다림"}[self.depth]})
+        if others and task in ("code", "task") and dp["design"]:
             designers = pick_helpers(others, task, 1) if eco else others
             res = self.parallel([((w, "설계", PLAN_PROMPT.format(ctx=ctx, work=self.work, name=cloud.NAMES[w], lead=cloud.NAMES[lead],
                                                                hist=hist, text=text, imgs=imgs)), {"timeout": 300, "images": images})
                                  for w in designers], grace=90)
             tips = [f"[{cloud.NAMES[w]} 설계안]\n{r[0]}" for w, r in zip(designers, res) if r[1]]
             plan = "\n\n".join(tips)
-        elif others and task in ("doc", "paper"):
+        elif others and task in ("doc", "paper") and dp["design"]:
             focus = research_focus(others, task)
             res = self.parallel([((w, "자료 조사", RESEARCH_PROMPT.format(ctx=ctx, work=self.work, name=cloud.NAMES[w], lead=cloud.NAMES[lead],
                                                                        hist=hist, text=text, imgs=imgs, focus=focus[w])), {"timeout": 360, "images": images})
@@ -1569,7 +1590,7 @@ class CloudRun:
         if ok and lead_used != lead:
             lead = lead_used
             others = [m for m in members if m != lead]
-        rounds = 2 if task in ("code", "doc", "paper", "task") else 1
+        rounds = dp["rounds"] if task in ("code", "doc", "paper", "task") else min(1, dp["rounds"])
         for rnd in range(1, rounds + 1):
             if not (ok and others) or self.stop.is_set():
                 break
@@ -2473,7 +2494,7 @@ class H(BaseHTTPRequestHandler):
                         nm[k] = str(body["naver_map"][k] or "").strip()
                 st["naver_map"] = nm
                 cloud._GEO.clear()
-            st.update({k: v for k, v in body.items() if k in ("city", "models", "effort", "always_meeting", "assistant_name", "team_presets", "main_team")})
+            st.update({k: v for k, v in body.items() if k in ("city", "models", "effort", "always_meeting", "assistant_name", "team_presets", "main_team", "depth")})
             if not st.get("city"):
                 st.pop("city", None)
             cloud.SETTINGS.write_text(json.dumps(st, ensure_ascii=False, indent=1), encoding="utf-8")
