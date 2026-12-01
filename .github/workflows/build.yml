@@ -96,7 +96,10 @@ jobs:
           set -e
           mkdir -p pkg
           echo "{\"repo\": \"$GITHUB_REPOSITORY\"}" > update_source.json
-          cp -R *.py *.html *.js *.json VERSION requirements.txt toolkit skills_default pkg/
+          cp -R *.py *.html *.js *.json VERSION toolkit skills_default pkg/
+          # requirements.txt 는 이름을 바꿔 넣는다: 예전 업데이트 프로그램이 설치본(윈도우는 CRLF 줄바꿈)과 바이트로 비교해
+          # '패키지가 바뀌었다'고 잘못 판단하고 업데이트를 멈추던 문제를 피한다. 새 업데이트 프로그램은 내용으로 비교한다.
+          cp requirements.txt pkg/requirements.pkg.txt
           cd pkg && zip -qr ../neo-update.zip . && cd ..
           sha256sum neo-update.zip | cut -d' ' -f1 > neo-update.zip.sha256
           python3 -c "import json;d=json.load(open('whatsnew.json'));print('## 업데이트 내용\n'+'\n'.join('- '+n for n in d['notes']))" > RELEASE_BODY.md 2>/dev/null || echo "NEO 업데이트" > RELEASE_BODY.md

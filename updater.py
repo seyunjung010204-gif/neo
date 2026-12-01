@@ -38,11 +38,17 @@ def _get(url, timeout=20):
     return urllib.request.urlopen(req, timeout=timeout).read()
 
 
-def _req_hash(p):
-    try:
-        return hashlib.sha256(Path(p).read_bytes()).hexdigest()
-    except Exception:
-        return ""
+def _reqs(d):
+    """설치된 파이썬 패키지 목록 (줄바꿈·공백·순서·주석 무시). 목록 파일이 없으면 None."""
+    for n in ("requirements.txt", "requirements.pkg.txt"):
+        p = Path(d) / n
+        if p.exists():
+            try:
+                return sorted(l.strip().lower() for l in p.read_text(encoding="utf-8", errors="replace").splitlines()
+                              if l.strip() and not l.strip().startswith("#"))
+            except Exception:
+                return None
+    return None
 
 
 def check(download=True):
@@ -84,7 +90,8 @@ def check(download=True):
             raise RuntimeError("업데이트 파일에 server.py 가 없어요")
         compile((root / "server.py").read_text(encoding="utf-8"), "server.py", "exec")
         # 파이썬 패키지 목록이 바뀌었으면 코드만 바꿔서는 안 된다 → 설치 파일 안내
-        if _req_hash(root / "requirements.txt") and _req_hash(root / "requirements.txt") != _req_hash(APP / "requirements.txt"):
+        new_r, old_r = _reqs(root), _reqs(APP)
+        if new_r is not None and old_r is not None and new_r != old_r:
             STATE["need_installer"] = True
             shutil.rmtree(tmp, ignore_errors=True)
             return STATE
