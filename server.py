@@ -2148,7 +2148,7 @@ class H(BaseHTTPRequestHandler):
                     pass
                 env = dict(os.environ)
                 log = open(UDATA / "server.log", "a", encoding="utf-8") if UDATA.exists() else subprocess.DEVNULL
-                kw = {"creationflags": 0x00000008 | 0x00000200 | 0x08000000} if sys.platform.startswith("win") else {"start_new_session": True}
+                kw = {"creationflags": 0x00000200 | 0x08000000}   # DETACHED 를 빼야 새 서버가 숨은 콘솔을 갖고, 그 아래 프로그램들이 창을 띄우지 않는다 if sys.platform.startswith("win") else {"start_new_session": True}
                 subprocess.Popen([sys.executable, str(nd / "server.py")], cwd=str(nd), env=env, stdout=log, stderr=log,
                                  stdin=subprocess.DEVNULL, **kw)
                 os._exit(0)          # 새 서버가 같은 포트를 이어받는다 (새 서버는 포트가 빌 때까지 기다린다)

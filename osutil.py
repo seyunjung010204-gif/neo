@@ -12,6 +12,18 @@ DATA.mkdir(parents=True, exist_ok=True)
 
 
 
+if WIN:
+    # 안전망: 창 옵션 없이 실행되는 모든 하위 프로그램은 기본으로 창을 띄우지 않는다 (다시 시작할 때 cmd 창 깜빡임 방지)
+    _popen_init = subprocess.Popen.__init__
+    def _quiet_init(self, *a, **kw):
+        if not kw.get("creationflags") and "startupinfo" not in kw:
+            kw["creationflags"] = 0x08000000                 # CREATE_NO_WINDOW
+        _popen_init(self, *a, **kw)
+    if not getattr(subprocess.Popen, "_neo_quiet", False):
+        subprocess.Popen.__init__ = _quiet_init
+        subprocess.Popen._neo_quiet = True
+
+
 def no_window(console=False):
     """윈도우에서 프로그램을 창 없이 실행하는 subprocess 옵션.
     console=True: AI 도구(Claude Code 등)용. 숨긴 '진짜' 콘솔을 하나 만들어 준다. 그 도구가 명령마다 띄우는 bash·git 같은
