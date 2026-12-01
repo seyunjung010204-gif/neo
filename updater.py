@@ -10,11 +10,19 @@ VERSIONS = osutil.DATA / "app_versions"
 STATE = {"checking": False, "latest": None, "ready": None, "error": "", "need_installer": False, "url": "", "checked": 0}
 
 
-def version():
+def _file_version():
     try:
         return (APP / "VERSION").read_text(encoding="utf-8").strip() or "0.0.0"
     except Exception:
         return "0.0.0"
+
+
+_STARTED = _file_version()
+
+
+def version():
+    """지금 실행 중인 코드의 버전 (서버를 켤 때 읽은 값). 파일만 바뀌고 서버는 옛 코드인 경우를 실행기가 알아챌 수 있게."""
+    return _STARTED
 
 
 def _v(s):
