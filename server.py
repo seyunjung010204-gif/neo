@@ -676,7 +676,7 @@ def run_tool(name, args, work, conv_id):
 
 # ---------------------------------------------------------------- HTTP
 # ================================================================ 온라인: 세 AI 회의 / 협업
-import base64, threading
+import base64, threading, contextvars
 import cloud
 
 IMG_WORDS = re.compile(r"(이미지|그림|일러스트|로고|아이콘|포스터|배경화면|캐릭터|썸네일)\S{0,3}\s?(하나\s?|한 장\s?)?(그려|생성|만들)|그려\s*줘", re.I)
@@ -1341,7 +1341,9 @@ class CloudRun:
                 res[i] = self.agent(*args[0], stop=stops[i], **args[1])
             finally:
                 done.release()
-        ts = [threading.Thread(target=go, args=(i, j), daemon=True) for i, j in enumerate(jobs)]
+        # 각 AI 스레드에 이 요청의 모델 선택(cloud.OV)을 넘긴다
+        ts = [threading.Thread(target=lambda cx, i, j: cx.run(go, i, j), args=(contextvars.copy_context(), i, j), daemon=True)
+              for i, j in enumerate(jobs)]
         [t.start() for t in ts]
         for k in range(len(ts)):
             last = grace and len(ts) >= min_jobs and k == len(ts) - 1
@@ -1430,6 +1432,9 @@ class CloudRun:
         exam = skill == "smart-mobility-exam"
         av = cloud.available()
         members = [m for m in providers.ORDER if av.get(m)] if self.target == "meeting" else [self.target]
+        team = self.d.get("team")
+        if self.target == "meeting" and isinstance(team, list) and team:     # 창에서 고른 Nexus 팀
+            members = [m for m in members if m in team] or members
         if not members:
             return     # 모두 쉬는 중 → 로컬이 이어받는다
 
@@ -2499,6 +2504,7 @@ class H(BaseHTTPRequestHandler):
                             pass
 
     def _chat(self, d):
+        cloud.OV.set({"models": d.get("ai_models") or {}, "effort": d.get("ai_effort") or {}})
         model = d.get("model") or "qwen3:14b"
         offline_fallback, headers_sent = False, False
         if model.startswith("cloud:"):

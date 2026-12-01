@@ -7,6 +7,7 @@
 """
 import json, os, re, shutil, subprocess, sys, threading, time, urllib.error, urllib.parse, urllib.request
 from datetime import datetime
+import contextvars
 from pathlib import Path
 
 HOME = Path.home()
@@ -61,8 +62,12 @@ def effort_choices():
             for w in providers.ORDER}
 
 
+# 요청 하나에만 쓰는 모델·사고 수준 (사이드 채팅·서브 에이전트 창에서 따로 고른 값). 전체 설정은 건드리지 않는다.
+OV = contextvars.ContextVar("neo_override", default=None)
+
+
 def model_of(who):
-    m = (settings().get("models") or {}).get(who) or ""
+    m = ((OV.get() or {}).get("models") or {}).get(who) or (settings().get("models") or {}).get(who) or ""
     ms = _models(who)
     if who == "gemini":   # 예전 설정(gemini-4-hydrogen-high)도 계열로 읽는다
         m = next((f for f, _ in ms if m.startswith(f)), m)
@@ -71,7 +76,7 @@ def model_of(who):
 
 def effort_of(who, edit):
     """설정한 사고 정도. '자동'이면 질문은 중간, 파일 작업은 높음. 모델이 지원하지 않으면 가장 가까운 단계로."""
-    e = (settings().get("effort") or {}).get(who)
+    e = ((OV.get() or {}).get("effort") or {}).get(who) or (settings().get("effort") or {}).get(who)
     lv = [x for x in effort_levels(who) if x in EFFORTS] or ["medium"]
     if e not in lv:
         want = e if e in EFFORTS else ("high" if edit else "medium")
