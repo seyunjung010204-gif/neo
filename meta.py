@@ -466,6 +466,7 @@ def leo_save(b):
             v[k] = str(b[k] or "")[:4000] or LEO_DEF[k]
     if isinstance(b.get("tools"), dict):
         v["tools"].update({k: bool(x) for k, x in b["tools"].items() if k in LEO_DEF["tools"]})
+    v["setup"] = True                      # 한 번 저장하면 대화 위 안내 카드는 더 안 보여요 (설정 → 레오에서 계속 바꿀 수 있음)
     _wj(UD / "leo.json", v)
     account.push_async("settings", "leo", v)
     return v

@@ -534,9 +534,11 @@ function leoEdit(){ const v=LEO||{}; const t=v.tools||{};
    <div class="prow"><button class="pbtn" data-x>취소</button><button class="pbtn pri" id="lS">저장</button></div></div>`;
   document.body.appendChild(b); b.onclick=e=>{ if(e.target===b) b.remove(); }; b.querySelector('[data-x]').onclick=()=>b.remove();
   b.querySelector('#lS').onclick=async()=>{ const q=s=>b.querySelector(s); LEO=Object.assign(LEO||{},await jp('/api/leo',{name:q('#lN').value.trim()||'레오',emoji:q('#lE').value.trim()||'🦁',color:q('#lC').value,about:q('#lA').value,
-    tools:{browser:q('#lB').checked,computer:q('#lM').checked,github:q('#lG').checked}})); b.remove(); toast('저장했어요'); const o=document.querySelector('.leohd'); if(o) o.remove(); deco(); }; }
+    tools:{browser:q('#lB').checked,computer:q('#lM').checked,github:q('#lG').checked}})); b.remove(); toast('저장했어요 · 다음부터는 설정 → 레오에서 바꿀 수 있어요'); const o=document.querySelector('.leohd'); if(o) o.remove(); deco(); }; }
+window.NEO_leoSaved=v=>{ LEO=Object.assign(LEO||{},v); const o=document.querySelector('.leohd'); if(o) o.remove(); deco(); };
+window.NEO_leo=()=>LEO;
 function deco(){ const v=document.getElementById('view'); if(!v) return;
-  if(conv&&conv.id==='leo'&&LEO&&!v.querySelector('.leohd')){ const h=document.createElement('div'); h.className='leohd'; h.style.setProperty('--lc',LEO.color||'#8B5CF6');
+  if(conv&&conv.id==='leo'&&LEO&&!LEO.setup&&!v.querySelector('.leohd')){ const h=document.createElement('div'); h.className='leohd'; h.style.setProperty('--lc',LEO.color||'#8B5CF6');
     const ts=LEO.tasks||[]; h.innerHTML=`<div class="leoav">${esc(LEO.emoji||'🦁')}</div><div class="lm"><b>${esc(LEO.name||'레오')}</b><span>항상 켜져 있는 개인 에이전트 · 할 일을 맡기면 정해진 시각에 처리하고 여기서 보고해요</span>
       <div class="leotasks">${ts.length?ts.map(x=>`<i>⏰ ${esc(x.title||x.prompt.slice(0,20))}</i>`).join(''):'<i>맡긴 할 일 없음 · “매일 아침 9시에 오늘 일정 정리해 줘”처럼 말해 보세요</i>'}</div></div><button class="pbtn">설정</button>`;
     h.querySelector('button').onclick=leoEdit; (v.querySelector('.home')||v).prepend(h); }

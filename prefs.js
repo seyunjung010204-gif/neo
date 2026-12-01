@@ -19,7 +19,7 @@ const when=t=>t?new Date(t*1000).toLocaleString('ko-KR',{year:'numeric',month:'s
 /* ---------------- 설정 창: 크게 · 뒤 흐리게 · 왼쪽 카테고리 ---------------- */
 const NAV=[
   ['main','일반','gear'],['devices','계정 · 기기','laptop'],['team','AI 팀 · 이름','people'],['ai','AI 모델 · 사고 정도','cpu'],
-  ['tools','지침 · 기억 · 예약','note'],['features','기능','spark'],['computer','컴퓨터 사용','cursor'],['voice','음성','wave'],
+  ['tools','지침 · 기억 · 예약','note'],['leo','레오','leo'],['features','기능','spark'],['computer','컴퓨터 사용','cursor'],['voice','음성','wave'],
   ['browser','브라우저 · 사이트 권한','globe'],['advanced','고급','sliders'],['conn','위치 · 지도 · 연결','pin'],
   ['remote','리모트 컨트롤','remote'],['data','데이터 · 백업','box'],['keys','단축키','kbd'],['feedback','피드백 · 버그 제보','bug']];
 const NI={gear:'<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>',
@@ -31,6 +31,7 @@ const NI={gear:'<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .
   pin:'<path d="M12 21s7-6.2 7-12a7 7 0 0 0-14 0c0 5.8 7 12 7 12z"/><circle cx="12" cy="9" r="2.5"/>',remote:'<rect x="7" y="2" width="10" height="20" rx="2.5"/><path d="M11 18h2"/>',
   box:'<path d="M3 7l9-4 9 4v10l-9 4-9-4z"/><path d="M3 7l9 4 9-4M12 11v10"/>',kbd:'<rect x="2" y="6" width="20" height="12" rx="2"/><path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M7 14h10"/>',
   bug:'<rect x="8" y="7" width="8" height="12" rx="4"/><path d="M12 7V4M9 4l1.5 2M15 4l-1.5 2M4 12h4M16 12h4M5 18l3-2M19 18l-3-2M5 7l3 2M19 7l-3 2"/>'};
+NI.leo='<circle cx="12" cy="12" r="8"/><circle cx="9.5" cy="11" r=".8"/><circle cx="14.5" cy="11" r=".8"/><path d="M9.5 15c1.5 1 3.5 1 5 0M5 7 3 4M19 7l2-3"/>';
 const nsvg=k=>`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">${NI[k]||''}</svg>`;
 
 function buildShell(){ const sh=$('#setSheet'), panel=sh&&sh.querySelector('.panel'); if(!panel||panel.classList.contains('big')) return;
@@ -84,6 +85,24 @@ function mini(html){ const b=document.createElement('div'); b.className='pmini';
   const close=()=>b.remove(); b.onclick=e=>{ if(e.target===b) close(); }; b.querySelectorAll('[data-x]').forEach(x=>x.onclick=close);
   return {el:b,close,v:s=>(b.querySelector(s).value||'').trim()}; }
 
+PAGES.leo=async box=>{ box.innerHTML='<p class="psub">불러오는 중…</p>'; const v=await J('/api/leo').catch(()=>({}))||{}; const t=v.tools||{}, ts=v.tasks||[];
+  box.innerHTML=`<p class="psub">항상 켜져 있는 개인 에이전트예요. 맡긴 할 일을 정해진 시각에 처리해 레오 대화에 보고해요 (NEO가 켜져 있을 때).</p>
+   <div class="sgrp">모습</div>
+   ${row('이름','',`<input id="lN" value="${E(v.name||'레오')}" style="width:160px">`)}
+   ${row('아이콘 · 색','',`<span style="display:flex;gap:8px;align-items:center"><input id="lE" value="${E(v.emoji||'🦁')}" style="width:60px"><input id="lC" type="color" value="${E(v.color||'#8B5CF6')}" style="width:50px;height:32px;padding:2px"></span>`)}
+   <div class="sgrp">연결한 도구</div>
+   ${row('브라우저','',sw('lB',t.browser))}
+   ${row('컴퓨터 사용','설정 → 컴퓨터 사용도 켜져 있어야 해요',sw('lM',t.computer))}
+   ${row('GitHub','',sw('lG',t.github))}
+   <div class="sgrp">레오에게 바라는 점</div>
+   <textarea id="lA" rows="3" style="width:100%" placeholder="예: 아침엔 짧게, 수업·과제 일정 위주로 챙겨 줘">${E(v.about||'')}</textarea>
+   <div class="sgrp">맡긴 할 일 ${ts.length?ts.length+'개':''}</div>
+   ${ts.length?ts.map(x=>`<div class="opt"><span>⏰ ${E(x.title||String(x.prompt||'').slice(0,30))}<br><small class="psub">${E(x.every==='interval'?(x.minutes+'분마다'):((x.every==='weekly'?'매주 ':'매일 ')+(x.time||'')))}</small></span></div>`).join(''):'<p class="psub">아직 없어요. 레오 대화에서 “매일 아침 9시에 오늘 일정 정리해 줘”처럼 말하면 등록할 수 있어요.</p>'}
+   <div class="prow" style="justify-content:flex-end;margin-top:14px"><button class="pbtn" id="lGo">레오 대화 열기</button><button class="pbtn pri" id="lS">저장</button></div>`;
+  const q=s=>box.querySelector(s);
+  q('#lS').onclick=async()=>{ const r=await POST('/api/leo',{name:q('#lN').value.trim()||'레오',emoji:q('#lE').value.trim()||'🦁',color:q('#lC').value,about:q('#lA').value,
+    tools:{browser:q('#lB').checked,computer:q('#lM').checked,github:q('#lG').checked}}); window.NEO_leoSaved&&NEO_leoSaved(r); toast('레오 설정을 저장했어요'); };
+  q('#lGo').onclick=()=>{ $('#setSheet').classList.remove('show'); window.openLeo&&openLeo(); }; };
 PAGES.computer=box=>{ const den=get('cu_denied',[])||[], mac=/Mac/.test(navigator.platform);
   box.innerHTML=`  ${row('컴퓨터 사용 활성화','허용하면 AI가 화면을 보고 마우스·키보드로 이 컴퓨터의 앱을 다룰 수 있어요. 결제·전송·비밀번호 입력은 하지 않아요.'+(mac?' 처음에는 맥 시스템 설정 → 개인정보 보호 및 보안 → <b>손쉬운 사용</b>과 <b>화면 기록</b>에서 NEO를 허용해야 해요.':''),sw('cuOn',get('cu_on',false)))}
   <div class="psubgrp ${get('cu_on',false)?'':'dim'}">
