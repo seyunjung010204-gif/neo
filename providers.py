@@ -77,7 +77,10 @@ def bin_of(who):
         # Google 이 개인 계정용 옛 Gemini CLI(npm @google/gemini-cli)를 막았다("no longer supported ... migrate to Antigravity").
         # → 맥·윈도우 모두 Antigravity CLI(agy)만 쓴다. 옛 CLI만 있으면 '설치 안 됨'으로 보여 [설치하기]로 agy 를 깔게 한다.
         return osutil.which("agy", "/opt/homebrew/bin/agy", str(HOME / ".local/bin/agy"),
-                            os.path.join(os.environ.get("LOCALAPPDATA", ""), "agy", "bin", "agy.exe"))
+                            os.path.join(os.environ.get("LOCALAPPDATA", ""), "agy", "bin", "agy.exe"),
+                            os.path.join(os.environ.get("LOCALAPPDATA", ""), "Programs", "agy", "agy.exe"),
+                            os.path.join(os.environ.get("LOCALAPPDATA", ""), "Programs", "antigravity-cli", "agy.exe"),
+                            str(HOME / ".local" / "bin" / "agy.exe"), str(HOME / ".antigravity" / "bin" / "agy.exe"))
     return None
 
 
@@ -160,6 +163,20 @@ def status(who, quick=False, fresh=False):
             except Exception:
                 rc, out = _run([b, "login", "status"], timeout=20)
                 s["logged_in"] = rc == 0 and "logged in" in out.lower() and "not logged in" not in out.lower()
+        elif b and who == "gemini" and gemini_is_agy():
+            # Antigravity CLI는 로그인 정보를 자체 보관한다 → 모델 목록을 받아 보면 로그인 여부를 안다
+            # (로그인 안 돼 있으면 'Please sign in…'만 출력하고 끝나며, 브라우저를 열지 않는다)
+            rc, out = _run([b, "models"], timeout=25)
+            low = out.lower()
+            if "sign in" in low or "log in" in low or "login" in low:
+                s["logged_in"] = False
+            elif rc == 0 and re.search(r"^gemini-", out, re.M):
+                s["logged_in"] = True
+            else:                                   # 오프라인 등으로 확인 못 하면 예전 방식(파일)으로 짐작
+                g = HOME / ".gemini"
+                s["logged_in"] = any((g / f).exists() for f in ("oauth_creds.json", "google_accounts.json"))
+                s["note"] = "Gemini 로그인 상태를 확인하지 못했어요 (인터넷 연결 확인)"
+            s["plan"] = "google" if s["logged_in"] else ""
         elif b and who == "gemini":
             g = HOME / ".gemini"
             s["logged_in"] = any((g / f).exists() for f in ("oauth_creds.json", "google_accounts.json", "mcp-oauth-tokens.json"))
