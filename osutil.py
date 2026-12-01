@@ -11,6 +11,20 @@ DATA = Path(os.environ.get("NEO_DATA") or APP)
 DATA.mkdir(parents=True, exist_ok=True)
 
 
+
+def no_window(console=False):
+    """윈도우에서 프로그램을 창 없이 실행하는 subprocess 옵션.
+    console=True: AI 도구(Claude Code 등)용. 숨긴 '진짜' 콘솔을 하나 만들어 준다. 그 도구가 명령마다 띄우는 bash·git 같은
+    하위 프로그램이 이 숨은 콘솔을 물려받아, 질문할 때마다 명령 프롬프트 창이 켜졌다 꺼지는 깜빡임이 없어진다."""
+    if not WIN:
+        return {}
+    if console:
+        si = subprocess.STARTUPINFO()
+        si.dwFlags |= subprocess.STARTF_USESHOWWINDOW
+        si.wShowWindow = 0                                   # SW_HIDE
+        return {"creationflags": 0x00000200 | 0x00000010, "startupinfo": si}   # 새 프로세스 그룹 + 새(숨긴) 콘솔
+    return {"creationflags": 0x08000000}                     # CREATE_NO_WINDOW
+
 def open_url(url):
     webbrowser.open(url)
 

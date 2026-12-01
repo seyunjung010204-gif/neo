@@ -39,7 +39,7 @@ def _git(work, *args, check=True):
     gd = CP / f"{wid(work)}.git"
     env = dict(os.environ, GIT_DIR=str(gd), GIT_WORK_TREE=str(work), GIT_TERMINAL_PROMPT="0")
     r = subprocess.run(["git", "-c", "user.name=NEO", "-c", "user.email=neo@local", "-c", "core.quotepath=false",
-                        "-c", "core.autocrlf=false", *args], cwd=str(work), env=env, capture_output=True, text=True, timeout=60)
+                        "-c", "core.autocrlf=false", *args], cwd=str(work), env=env, capture_output=True, text=True, timeout=60, **osutil.no_window())
     if check and r.returncode:
         raise RuntimeError(r.stderr.strip()[:300])
     return r.stdout
@@ -77,7 +77,7 @@ def create(work, msg):
         gd = CP / f"{wid(work)}.git"
         if not gd.exists():
             CP.mkdir(parents=True, exist_ok=True)
-            subprocess.run(["git", "init", "-q", "--bare", str(gd)], check=True, capture_output=True)
+            subprocess.run(["git", "init", "-q", "--bare", str(gd)], check=True, capture_output=True, **osutil.no_window())
             r = _reg()
             r[wid(work)] = str(work)
             REG.write_text(json.dumps(r, ensure_ascii=False, indent=1), encoding="utf-8")

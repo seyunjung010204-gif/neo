@@ -1,1 +1,1 @@
-{"version": "1.0.22", "date": "2026-12-01", "notes": ["바뀜: Google이 옛 Gemini CLI 개인 로그인을 막아서, 윈도우도 맥처럼 Google Antigravity CLI로 Gemini를 써요. 설정 → AI 연결에서 Gemini [설치하기] → [내 계정으로 로그인]을 한 번 해 주세요."]}
+{"version": "1.0.23", "date": "2026-12-01", "notes": ["고침: 윈도우에서 Claude가 답하는 동안 명령 프롬프트 창이 계속 켜졌다 꺼지던 문제", "바뀜: Google이 옛 Gemini CLI 개인 로그인을 막아서, 윈도우도 Google Antigravity CLI로 Gemini를 써요. 설정 → AI 연결에서 Gemini [설치하기] → [내 계정으로 로그인]을 한 번 해 주세요."]}

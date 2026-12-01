@@ -899,7 +899,7 @@ def _run_agent(who, prompt, work, edit=False, images=None, on_event=None, timeou
     on_event = on_event or (lambda *a: None)
     outfile = str(Path(work) / f".studio_{who}_{os.getpid()}_{threading.get_ident()}.txt")
     cmd, stdin = _cmd(who, prompt, work, edit, images, outfile)
-    extra = {"creationflags": 0x00000200 | 0x08000000} if osutil.WIN else {"start_new_session": True}
+    extra = osutil.no_window(console=True) if osutil.WIN else {"start_new_session": True}
     p = subprocess.Popen(cmd, cwd=str(work), env=_env(), stdin=subprocess.PIPE if stdin else subprocess.DEVNULL,
                          stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, bufsize=1,
                          encoding="utf-8", errors="replace", **extra)
@@ -907,7 +907,7 @@ def _run_agent(who, prompt, work, edit=False, images=None, on_event=None, timeou
     def kill():
         try:
             if osutil.WIN:
-                subprocess.run(["taskkill", "/T", "/F", "/PID", str(p.pid)], capture_output=True)
+                subprocess.run(["taskkill", "/T", "/F", "/PID", str(p.pid)], capture_output=True, **osutil.no_window())
             else:
                 os.killpg(p.pid, 9)          # 하위 프로세스(검색·명령 실행)까지 함께 종료
         except OSError:
