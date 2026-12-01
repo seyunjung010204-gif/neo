@@ -40,7 +40,7 @@ def _http(port, path, method="GET", timeout=3):
 def _port():
     """이미 떠 있는 NEO 브라우저가 있으면 그 포트를 쓴다."""
     try:
-        port = int((PROFILE / "DevToolsActivePort").read_text().split()[0])
+        port = int((PROFILE / "DevToolsActivePort").read_text(encoding="utf-8").split()[0])
         _http(port, "/json/version", timeout=1)
         return port
     except Exception:

@@ -35,7 +35,7 @@ def _run(cmd, cwd=None, timeout=120):
 
 def _state():
     try:
-        return json.loads(STATE.read_text())
+        return json.loads(STATE.read_text(encoding="utf-8", errors="replace"))
     except Exception:
         return {}
 
@@ -43,7 +43,7 @@ def _state():
 def _save_state(key, **kw):
     s = _state()
     s.setdefault(key, {}).update(kw)
-    STATE.write_text(json.dumps(s, ensure_ascii=False, indent=1))
+    STATE.write_text(json.dumps(s, ensure_ascii=False, indent=1), encoding="utf-8")
 
 
 def record(work):
@@ -52,7 +52,7 @@ def record(work):
 
 def vercel_token():
     try:
-        return ((json.loads(SETTINGS.read_text()).get("vercel") or {}).get("token") or "").strip()
+        return ((json.loads(SETTINGS.read_text(encoding="utf-8", errors="replace")).get("vercel") or {}).get("token") or "").strip()
     except Exception:
         return ""
 
@@ -105,7 +105,7 @@ def github_push(work, name, private=True, message=None):
     if not (work / ".git").exists():
         _run(["git", "init", "-q", "-b", "main"], cwd=work)
     if not (work / ".gitignore").exists():
-        (work / ".gitignore").write_text(GITIGNORE)
+        (work / ".gitignore").write_text(GITIGNORE, encoding="utf-8")
     _run(["git", "add", "-A"], cwd=work)
     if subprocess.run(["git", "diff", "--cached", "--quiet"], cwd=work, env=_env()).returncode:
         _run(["git", "commit", "-q", "-m", message], cwd=work)

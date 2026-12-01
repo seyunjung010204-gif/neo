@@ -1182,10 +1182,10 @@ async function hydrateMap(el){
     const show=i=>{ const p=places[i]; box.innerHTML=`<iframe loading="lazy" referrerpolicy="no-referrer-when-downgrade" src="https://maps.google.com/maps?q=${encodeURIComponent((p.name||'')+(p.address?', '+p.address:''))}&z=15&hl=ko&output=embed"></iframe>`;
       el.querySelectorAll('.mchip').forEach(b=>b.classList.toggle('on',+b.dataset.i===i)); };
     el.querySelectorAll('.mchip').forEach(b=>b.onclick=()=>show(+b.dataset.i)); show(0); return; }
-  if(!cfg.naver_id){ box.innerHTML='<div class="merr">⚙ 설정에 <b>네이버 지도 Client ID</b>를 넣으면 여기에 지도와 핀이 보여요. 지금은 아래 버튼으로 네이버 지도를 열 수 있어요.</div>'; return; }
+  if(!cfg.naver_id&&!cfg.map_id){ box.innerHTML='<div class="merr">⚙ 설정에 <b>네이버 지도 Client ID</b>를 넣으면 여기에 지도와 핀이 보여요. 지금은 아래 버튼으로 네이버 지도를 열 수 있어요.</div>'; return; }
   box.innerHTML='<div class="merr">지도 불러오는 중…</div>';
   try{ const r=await (await api('/api/geocode',{method:'POST',body:JSON.stringify({places})})).json(); places=r.places||places; }catch(e){}
-  try{ await loadNaver(cfg.naver_id); }catch(e){ box.innerHTML='<div class="merr">네이버 지도를 불러오지 못했어요 (인터넷 연결 확인).</div>'; return; }
+  try{ await loadNaver(cfg.naver_id||cfg.map_id); }catch(e){ box.innerHTML='<div class="merr">네이버 지도를 불러오지 못했어요 (인터넷 연결 확인).</div>'; return; }
   const N=naver.maps, pts=places.filter(p=>p.lat!=null&&p.lon!=null);
   if(!pts.length){ box.innerHTML='<div class="merr">장소 좌표를 찾지 못했어요. 아래 버튼으로 네이버 지도에서 열어 보세요.</div>'; return; }
   box.innerHTML=''; const map=new N.Map(box,{center:new N.LatLng(pts[0].lat,pts[0].lon),zoom:15,scaleControl:false,mapDataControl:false,zoomControl:true,zoomControlOptions:{style:N.ZoomControlStyle.SMALL,position:N.Position.TOP_RIGHT}});
@@ -1209,7 +1209,7 @@ async function hydrateMap(el){
           let t; try{ t=await (await api('/api/transit',{method:'POST',body:JSON.stringify({from:route.from,to:route.to})})).json(); }catch(e){ t={error:'연결 오류'}; }
           if(!t.plans){ tb.innerHTML=`<span class="mt-wait">${esc(t.error||'대중교통 경로가 없어요')}</span>`; return; }
           drawTransit(el,map,tb,t,0); };
-        if(route.mode==='transit') load(); else { tb.innerHTML=`<button class="cp-b mt-btn">🚇 대중교통 경로 보기 <small>(TMAP · 오늘 ${cfg.tmap_used||0}/${cfg.tmap_daily||10}회)</small></button>`; tb.querySelector('.mt-btn').onclick=load; } }
+        if(route.mode==='transit') load(); else { tb.innerHTML=`<button class="cp-b mt-btn">🚇 대중교통 경로 보기 <small>(TMAP${cfg.tmap_shared?'':` · 오늘 ${cfg.tmap_used||0}/${cfg.tmap_daily||10}회`})</small></button>`; tb.querySelector('.mt-btn').onclick=load; } }
     }catch(e){} }
   el.querySelectorAll('.mchip').forEach(b=>b.onclick=()=>{ const m=marks[+b.dataset.i]; if(m){ map.panTo(m.getPosition()); N.Event.trigger(m,'click'); } });
 }

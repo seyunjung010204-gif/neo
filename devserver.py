@@ -161,7 +161,7 @@ def _worker(r, work, info):
             if (Path(w) / "requirements.txt").exists() and not (Path(w) / ".venv" / ".neo_installed").exists():
                 r["phase"] = "필요한 패키지 설치 중 (pip, 처음 한 번)"
                 _run_step(r, [py, "-m", "pip", "install", "-q", "-r", "requirements.txt"], env, w)
-                (Path(w) / ".venv" / ".neo_installed").write_text("ok")
+                (Path(w) / ".venv" / ".neo_installed").write_text("ok", encoding="utf-8")
             r["phase"] = "실행 중"
             if info["kind"] == "streamlit":
                 cmd = [py, "-m", "streamlit", "run", info["entry"], "--server.port", str(port), "--server.headless", "true",

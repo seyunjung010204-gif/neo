@@ -27,7 +27,7 @@ _lock = threading.Lock()
 
 def conf():
     try:
-        c = json.loads(CONF.read_text())
+        c = json.loads(CONF.read_text(encoding="utf-8", errors="replace"))
     except Exception:
         c = {}
     return c.get("supabase_url", "").rstrip("/"), c.get("supabase_key", "")
@@ -35,8 +35,8 @@ def conf():
 
 def device_id():
     if not DEVICE.exists():
-        DEVICE.write_text(uuid.uuid4().hex)
-    return DEVICE.read_text().strip()
+        DEVICE.write_text(uuid.uuid4().hex, encoding="utf-8")
+    return DEVICE.read_text(encoding="utf-8", errors="replace").strip()
 
 
 # ------------------------------------------------------------------ HTTP
@@ -87,7 +87,7 @@ def _save(s):
     s = {k: s.get(k) for k in ("access_token", "refresh_token", "expires_at", "user")}
     if not s.get("expires_at"):
         s["expires_at"] = time.time() + 3000
-    SESSION.write_text(json.dumps(s, ensure_ascii=False))
+    SESSION.write_text(json.dumps(s, ensure_ascii=False), encoding="utf-8")
     try:
         os.chmod(SESSION, 0o600)
     except OSError:
@@ -97,7 +97,7 @@ def _save(s):
 
 def _load():
     try:
-        return json.loads(SESSION.read_text())
+        return json.loads(SESSION.read_text(encoding="utf-8", errors="replace"))
     except Exception:
         return None
 
@@ -225,7 +225,7 @@ def naver_finish(code, state, redirect):
 # ------------------------------------------------------------------ 동기화
 def _settings_public():
     try:
-        st = json.loads(SETTINGS.read_text())
+        st = json.loads(SETTINGS.read_text(encoding="utf-8", errors="replace"))
     except Exception:
         st = {}
     return {k: v for k, v in st.items() if k not in SECRET_KEYS and k not in LOCAL_ONLY}
@@ -320,18 +320,18 @@ def sync_all():
     useful = bool(rdata.get("ais") or rdata.get("assistant_name") or len(rdata) >= 3)   # 빈 설정으로는 덮지 않는다
     if r and useful and (not first.exists() or _ts(r["updated_at"]) > lst + 1):
         try:
-            st = json.loads(SETTINGS.read_text()) if SETTINGS.exists() else {}
+            st = json.loads(SETTINGS.read_text(encoding="utf-8", errors="replace")) if SETTINGS.exists() else {}
         except Exception:
             st = {}
         keep = {k: v for k, v in st.items() if k in SECRET_KEYS or k in LOCAL_ONLY}
         st = dict(r["data"], **keep)
-        SETTINGS.write_text(json.dumps(st, ensure_ascii=False, indent=1))
+        SETTINGS.write_text(json.dumps(st, ensure_ascii=False, indent=1), encoding="utf-8")
         down += 1
     elif _settings_public() and (first.exists() or not useful):     # 새 컴퓨터의 빈 기본값으로 계정 설정을 덮지 않는다
         push("settings", "main", _settings_public(), updated=lst or time.time())
     try:
         first.parent.mkdir(parents=True, exist_ok=True)
-        first.write_text("1")
+        first.write_text("1", encoding="utf-8")
     except Exception:
         pass
     try:
@@ -350,7 +350,7 @@ def _switch_owner():
     if not uid:
         return
     own = DATA / "data" / ".owner"
-    cur = own.read_text().strip() if own.exists() else ""
+    cur = own.read_text(encoding="utf-8", errors="replace").strip() if own.exists() else ""
     if cur == uid:
         return
     import shutil
@@ -365,7 +365,7 @@ def _switch_owner():
     if mine.exists() and not CONV.exists():
         shutil.move(str(mine), str(CONV))
     CONV.mkdir(parents=True, exist_ok=True)
-    own.write_text(uid)
+    own.write_text(uid, encoding="utf-8")
 
 
 def after_login():

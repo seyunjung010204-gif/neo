@@ -24,7 +24,7 @@ def wid(work):
 
 def _reg():
     try:
-        return json.loads(REG.read_text())
+        return json.loads(REG.read_text(encoding="utf-8", errors="replace"))
     except Exception:
         return {}
 
@@ -80,10 +80,10 @@ def create(work, msg):
             subprocess.run(["git", "init", "-q", "--bare", str(gd)], check=True, capture_output=True)
             r = _reg()
             r[wid(work)] = str(work)
-            REG.write_text(json.dumps(r, ensure_ascii=False, indent=1))
+            REG.write_text(json.dumps(r, ensure_ascii=False, indent=1), encoding="utf-8")
         ex = gd / "info" / "exclude"
         ex.parent.mkdir(exist_ok=True)
-        ex.write_text("\n".join([f"{d}/" for d in SKIP_DIRS] + [".studio_*", ".DS_Store"] + ["/" + b for b in big]) + "\n")
+        ex.write_text("\n".join([f"{d}/" for d in SKIP_DIRS] + [".studio_*", ".DS_Store"] + ["/" + b for b in big]) + "\n", encoding="utf-8")
         _git(work, "add", "-A")
         _git(work, "commit", "-q", "--allow-empty", "--no-verify", "-m", msg[:200])
         return _git(work, "rev-parse", "HEAD").strip()

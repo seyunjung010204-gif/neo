@@ -137,7 +137,7 @@ DEVICE_LOC = SETTINGS.parent / ".device_location.json"
 
 def device_location(max_age=12 * 3600):
     try:
-        d = json.loads(DEVICE_LOC.read_text())
+        d = json.loads(DEVICE_LOC.read_text(encoding="utf-8", errors="replace"))
         if time.time() - d.get("t", 0) < max_age and d.get("lat") is not None:
             name = " ".join(x for x in (d.get("city"), d.get("district")) if x) or "현재 위치"
             return {"city": name, "region": d.get("region", ""), "country": d.get("country", ""),
@@ -292,6 +292,82 @@ def weather_card(wait=False):
 _GEO = {}
 
 
+_SH = {"t": 0, "v": {}}
+
+
+def shared_status(fresh=False):
+    """관리자가 공유한 키 상태 (값은 받지 않는다) → {naver_map, naver_search, tmap, admin} / 로그인 안 했으면 {}"""
+    if not fresh and time.time() - _SH["t"] < 600:
+        return _SH["v"]
+    v = {}
+    try:
+        import account
+        t = account.token()
+        if t:
+            v = account._req("POST", "/functions/v1/neo-keys", {"action": "status"}, token=t, timeout=8) or {}
+    except Exception:
+        v = _SH["v"] if time.time() - _SH["t"] < 3600 else {}
+    _SH.update(t=time.time(), v=v)
+    return v
+
+
+def _shared(action, params, timeout=12):
+    """관리자 키로 대신 호출 (NEO 회원 로그인 필요). → (상태 코드, JSON) / 실패면 (0, None)"""
+    try:
+        import account
+        t = account.token()
+        if not t:
+            return 0, None
+        url, key = account.conf()
+        req = urllib.request.Request(url + "/functions/v1/neo-keys", method="POST",
+                                     data=json.dumps({"action": action, "params": params}).encode(),
+                                     headers={"apikey": key, "Authorization": f"Bearer {t}", "Content-Type": "application/json"})
+        try:
+            return 200, json.loads(urllib.request.urlopen(req, timeout=timeout).read() or b"{}")
+        except urllib.error.HTTPError as e:
+            try:
+                return e.code, json.loads(e.read() or b"{}")
+            except Exception:
+                return e.code, {}
+    except Exception:
+        return 0, None
+
+
+def shared_push():
+    """관리자 컴퓨터: 설정에 넣은 네이버·TMAP 키를 회원 서버(관리자만 쓰기 가능)에 올려 친구들도 쓰게 한다."""
+    st = settings()
+    ks = {n: st.get(n) or {} for n in ("naver_map", "naver_search", "tmap")}
+    try:
+        import account
+        t = account.token()
+        if not t:
+            return False
+        account._req("POST", "/functions/v1/neo-keys", {"action": "set", "keys": {
+            "naver_map": {"id": (ks["naver_map"].get("id") or "").strip(), "secret": (ks["naver_map"].get("secret") or "").strip()},
+            "naver_search": {"id": (ks["naver_search"].get("id") or "").strip(), "secret": (ks["naver_search"].get("secret") or "").strip()},
+            "tmap": {"key": (ks["tmap"].get("key") or "").strip(), "daily": tmap_conf()[1]}}}, token=t, timeout=10)
+        shared_status(fresh=True)
+        return True
+    except Exception:
+        return False
+
+
+def shared_autopush():
+    """관리자가 로그인해 있고 이 컴퓨터에 키가 있는데 서버에 없으면 한 번 올린다."""
+    v = shared_status()
+    if not v.get("admin"):
+        return
+    st = settings()
+    mine = {"naver_map": bool((st.get("naver_map") or {}).get("secret")), "naver_search": bool((st.get("naver_search") or {}).get("secret")),
+            "tmap": bool((st.get("tmap") or {}).get("key"))}
+    if any(mine[n] and not v.get(n) for n in mine):
+        shared_push()
+
+
+def naver_ok():
+    return bool(_naver_hdr() or shared_status().get("naver_map") or shared_status().get("naver_search"))
+
+
 def naver_keys():
     n = settings().get("naver_map") or {}
     return (n.get("id") or "").strip(), (n.get("secret") or "").strip()
@@ -316,11 +392,20 @@ def naver_geocode_loose(address):
 def naver_geocode(query):
     """주소 → (lat, lon). 네이버 클라우드 Maps Geocoding (Client ID·Secret 필요)."""
     kid, sec = naver_keys()
-    if not (kid and sec and query):
+    if not query:
         return None
     if query in _GEO:
         return _GEO[query]
     res = None
+    if not (kid and sec):
+        if not shared_status().get("naver_map"):
+            return None
+        code, j = _shared("geocode", {"query": query}, 8)
+        a = ((j or {}).get("addresses") or [None])[0] if code == 200 else None
+        res = (float(a["y"]), float(a["x"])) if a else None
+        if code == 200:
+            _GEO[query] = res
+        return res
     for host in ("https://maps.apigw.ntruss.com", "https://naveropenapi.apigw.ntruss.com"):
         try:
             req = urllib.request.Request(host + "/map-geocode/v2/geocode?query=" + urllib.parse.quote(query),
@@ -359,15 +444,20 @@ def naver_local(query, n=5, sort="random"):
     """네이버 지역 검색 (NAVER API HUB). → [{name, category, address, roadAddress, lat, lon, link}] / 키 없거나 실패면 []"""
     h = _naver_hdr("search")
     q = (query or "").strip()
-    if not h or not q:
+    if not q or not (h or shared_status().get("naver_search")):
         return []
     key = (q, n, sort)
     if key in _LOCAL and time.time() - _LOCAL[key][0] < 1800:
         return _LOCAL[key][1]
     out = []
     try:
-        u = "https://naverapihub.apigw.ntruss.com/search/v1/local?" + urllib.parse.urlencode({"query": q, "display": min(n, 5), "sort": sort})
-        j = json.loads(urllib.request.urlopen(urllib.request.Request(u, headers=h), timeout=8).read())
+        if h:
+            u = "https://naverapihub.apigw.ntruss.com/search/v1/local?" + urllib.parse.urlencode({"query": q, "display": min(n, 5), "sort": sort})
+            j = json.loads(urllib.request.urlopen(urllib.request.Request(u, headers=h), timeout=8).read())
+        else:
+            code, j = _shared("local", {"query": q, "display": min(n, 5), "sort": sort}, 10)
+            if code != 200:
+                return []
         for it in j.get("items", []):
             try:
                 x, y = float(it.get("mapx")), float(it.get("mapy"))
@@ -387,12 +477,26 @@ def naver_local(query, n=5, sort="random"):
 def naver_route(start, goal, option="traoptimal"):
     """자동차 길찾기 (Directions 5). start/goal = (lat, lon). → {distance_m, minutes, toll, taxi, fuel, path[[lat,lon]...]} / None"""
     h = _naver_hdr()
-    if not h:
+    if not h and not shared_status().get("naver_map"):
         return None
     try:
+        if not h:
+            code, j = _shared("driving", {"sx": start[1], "sy": start[0], "gx": goal[1], "gy": goal[0], "option": option})
+            if code == 429:
+                return {"error": "오늘 공용 길찾기 사용량을 다 썼어요"}
+            if code != 200 or not j:
+                return {"error": "길찾기 서버에 연결하지 못했어요"}
+            return _route_out(j, option)
         u = ("https://maps.apigw.ntruss.com/map-direction/v1/driving?start=%f,%f&goal=%f,%f&option=%s"
              % (start[1], start[0], goal[1], goal[0], option))
         j = json.loads(urllib.request.urlopen(urllib.request.Request(u, headers=h), timeout=10).read())
+        return _route_out(j, option)
+    except Exception as e:
+        return {"error": str(e)[:200]}
+
+
+def _route_out(j, option):
+    try:
         if j.get("code") != 0:
             return {"error": j.get("message", "경로를 찾지 못했습니다")}
         r = j["route"][option][0]
@@ -430,7 +534,7 @@ def tmap_conf():
 
 def tmap_used():
     try:
-        u = json.loads(TMAP_USE.read_text())
+        u = json.loads(TMAP_USE.read_text(encoding="utf-8", errors="replace"))
         return u["n"] if u.get("d") == time.strftime("%Y-%m-%d") else 0
     except Exception:
         return 0
@@ -438,7 +542,7 @@ def tmap_used():
 
 def _tmap_count():
     n = tmap_used() + 1
-    TMAP_USE.write_text(json.dumps({"d": time.strftime("%Y-%m-%d"), "n": n}))
+    TMAP_USE.write_text(json.dumps({"d": time.strftime("%Y-%m-%d"), "n": n}), encoding="utf-8")
     return n
 
 
@@ -458,11 +562,19 @@ def tmap_transit(start, goal):
     → {"plans": [{minutes, walk_min, transfers, fare, distance_m, legs:[{mode, route, from, to, minutes, stops, color, path}]}]}
       또는 {"error": ..., "limit": bool}"""
     key, daily = tmap_conf()
-    if not key:
+    shared = not key
+    if shared and not shared_status().get("tmap"):
         return {"error": "TMAP 키가 없습니다", "nokey": True}
     ck = (round(start[0], 4), round(start[1], 4), round(goal[0], 4), round(goal[1], 4))
     if ck in _TRANSIT and time.time() - _TRANSIT[ck][0] < 1800:
         return dict(_TRANSIT[ck][1], cached=True)
+    if shared:
+        code, j = _shared("transit", {"sx": start[1], "sy": start[0], "gx": goal[1], "gy": goal[0]}, 15)
+        if code == 429:
+            return {"error": "오늘 공용 TMAP 대중교통 사용량을 다 썼어요", "limit": True}
+        if code != 200 or j is None:
+            return {"error": f"TMAP 연결 실패 ({code})"}
+        return _transit_out(j, ck)
     if tmap_used() >= daily:
         return {"error": f"오늘 TMAP 대중교통 사용량({daily}회)을 다 썼습니다", "limit": True}
     body = {"startX": str(start[1]), "startY": str(start[0]), "endX": str(goal[1]), "endY": str(goal[0]),
@@ -477,6 +589,10 @@ def tmap_transit(start, goal):
         return {"error": f"TMAP 오류 {e.code}: {msg}", "limit": e.code == 429}
     except Exception as e:
         return {"error": f"TMAP 연결 실패: {e}"}
+    return _transit_out(j, ck)
+
+
+def _transit_out(j, ck):
     if j.get("result"):   # 결과 없음 (출발·도착이 너무 가까움 등)
         return {"error": (j["result"].get("message") or "대중교통 경로가 없습니다")}
     plans = []
@@ -533,7 +649,7 @@ _FILL = re.compile(r"(추천|알려|찾아|보여|검색|소개)\s*(해|좀)?\s*
 def naver_context(text, loc):
     """한국에서 장소·길찾기 질문이면 네이버 검색·길찾기 결과를 미리 찾아 AI에게 건넨다 (정확도 ↑)."""
     t = text or ""
-    if not _naver_hdr() or not (PLACE_WORDS.search(t) or ROUTE_WORDS.search(t)):
+    if not naver_ok() or not (PLACE_WORDS.search(t) or ROUTE_WORDS.search(t)):
         return ""
     if loc and loc.get("country") and loc["country"] not in ("대한민국", "South Korea", "Korea", "KR"):
         return ""

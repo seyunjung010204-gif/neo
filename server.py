@@ -1799,6 +1799,15 @@ class H(BaseHTTPRequestHandler):
             nm = st.pop("naver_map", None) or {}
             st["naver_id"] = nm.get("id", "")
             st["naver_secret_set"] = bool(nm.get("secret"))
+            sh = cloud.shared_status() if cloud.online() else {}
+            if sh.get("admin"):
+                threading.Thread(target=cloud.shared_autopush, daemon=True).start()
+            st["shared"] = {k: bool(sh.get(k)) for k in ("naver_map", "naver_search", "tmap")}
+            st["is_admin"] = bool(sh.get("admin"))
+            if not st["naver_id"] and sh.get("map_id"):       # 지도 화면용 공개 Client ID (관리자 키)
+                st["map_id"] = sh["map_id"]
+            if not st["tmap_set"] and sh.get("tmap"):
+                st["tmap_set"], st["tmap_shared"], st["tmap_daily"] = True, True, sh.get("tmap_daily") or 10
             dl = cloud.device_location(max_age=7 * 24 * 3600)
             st["me"] = {"lat": dl["lat"], "lon": dl["lon"]} if dl else None
             st["choices"] = {k: cloud.MODELS[k] for k in providers.ORDER}
@@ -2261,6 +2270,8 @@ class H(BaseHTTPRequestHandler):
                 st.pop("city", None)
             cloud.SETTINGS.write_text(json.dumps(st, ensure_ascii=False, indent=1), encoding="utf-8")
             account.push_settings()
+            if any(isinstance(body.get(n), dict) for n in ("tmap", "naver_search", "naver_map")) and cloud.shared_status().get("admin"):
+                threading.Thread(target=cloud.shared_push, daemon=True).start()   # 관리자 키 → 친구들도 사용
             cloud._cache.clear()
             loc = cloud.location() if cloud.online() else None
             return self.send_json({"ok": True, "where": f"{loc['city']} ({loc['src']})" if loc else ""})

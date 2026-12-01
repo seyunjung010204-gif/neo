@@ -146,7 +146,7 @@ def status(who, quick=False, fresh=False):
                 s["note"] = "Claude 무료 요금제는 Claude Code를 쓸 수 없어요. Pro 이상으로 구독하거나 다른 AI를 써 주세요."
         elif b and who == "codex":
             try:
-                a = json.loads((Path(os.environ.get("CODEX_HOME") or HOME / ".codex") / "auth.json").read_text())
+                a = json.loads((Path(os.environ.get("CODEX_HOME") or HOME / ".codex") / "auth.json").read_text(encoding="utf-8", errors="replace"))
                 tok = (a.get("tokens") or {}).get("id_token", "")
                 if tok:
                     p = json.loads(base64.urlsafe_b64decode(tok.split(".")[1] + "=="))
@@ -251,9 +251,16 @@ def _claude_models():
     return out
 
 
+_CX6 = ["low", "medium", "high", "xhigh", "max", "ultra"]
+CODEX_MODELS = [(m, n, _CX6 if "luna" not in m else _CX6[:-1]) for m, n in (
+    ("gpt-6.2-sol", "GPT-6.2-Sol"), ("gpt-6.2-astra", "GPT-6.2-Astra"), ("gpt-6.1-sol", "GPT-6.1-Sol"),
+    ("gpt-6.1-terra", "GPT-6.1 Terra"), ("gpt-6-astra", "GPT-6-Astra"), ("gpt-6-sol", "GPT-6-Sol"), ("gpt-6-luna", "GPT-6-Luna"),
+    ("gpt-5.6-sol", "GPT-5.6-Sol"), ("gpt-5.6-terra", "GPT-5.6-Terra"), ("gpt-5.6-luna", "GPT-5.6-Luna"))]
+
+
 def _codex_models():
     try:
-        d = json.loads((HOME / ".codex/models_cache.json").read_text())
+        d = json.loads((Path(os.environ.get("CODEX_HOME") or HOME / ".codex") / "models_cache.json").read_text(encoding="utf-8", errors="replace"))
         out = []
         for m in sorted(d.get("models", []), key=lambda x: x.get("priority", 99)):
             if m.get("visibility") != "list":
@@ -274,7 +281,7 @@ def models_for(who):
         lv = CLAUDE_EFFORT_PLAN.get(st["plan"], ["low", "medium", "high", "xhigh", "max"])
         out = [(m, n, lv) for m, n in (_claude_models() or CLAUDE_MODELS) if (allow is None or m in allow)]
     elif who == "codex":
-        out = _codex_models() or [("gpt-6.2-sol", "GPT-6.2 Sol", ["low", "medium", "high"])]
+        out = _codex_models() or CODEX_MODELS     # 목록 파일은 GPT 를 한 번 실행한 뒤 생긴다
     elif who == "gemini":
         fam = _agy_models()
         out = [(f, v["label"], v["levels"]) for f, v in fam.items()] or \
