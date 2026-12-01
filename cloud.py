@@ -953,7 +953,8 @@ def _run_agent_retry(who, prompt, work, edit=False, images=None, on_event=None, 
             bad = model_of(who)
             providers.block_model(who, bad)
             if model_of(who) and model_of(who) != bad:
-                (on_event or (lambda *a: None))("step", f"{bad} 모델은 이 요금제에서 쓸 수 없어 {model_of(who)}(으)로 바꿔 다시 시도합니다")
+                (on_event or (lambda *a: None))("step", (f"{bad} 모델은 이 요금제에 포함되지 않아 (추가 사용 크레딧이 있어야 써요) {model_of(who)}(으)로 바꿔 다시 시도합니다"
+                    if re.search(r"usage credits", str(e), re.I) else f"{bad} 모델은 이 요금제에서 쓸 수 없어 {model_of(who)}(으)로 바꿔 다시 시도합니다"))
                 return _run_agent_retry(who, prompt, work, edit, images, on_event, timeout, stop, _retry=False)
         raise
 
@@ -1019,6 +1020,8 @@ def _run_agent(who, prompt, work, edit=False, images=None, on_event=None, timeou
             final = Path(outfile).read_text(encoding="utf-8").strip() or final
         finally:
             os.remove(outfile)
+    if isinstance(final, str) and final.startswith("\x00ERR:"):
+        raise RuntimeError(f"{NAMES[who]}: " + final[5:])
     out = (final or "".join(texts)).strip()
     if not out:
         msg = ("".join(err) or "").strip()[-600:] or " | ".join(raw)[-600:]
@@ -1054,6 +1057,8 @@ def _parse(who, e, texts, on_event, final):
                 if b.get("type") == "tool_use":
                     on_event("step", _claude_step(b.get("name"), b.get("input") or {}))
         elif t == "result":
+            if e.get("is_error") and e.get("result"):      # 요금제·한도 거절 등은 답이 아니라 오류로 넘긴다
+                return "\x00ERR:" + str(e["result"])
             return e.get("result") or final
         return final
     if who == "codex":

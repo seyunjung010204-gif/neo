@@ -309,7 +309,8 @@ def block_model(who, model):
 
 
 NOT_ALLOWED = re.compile(r"model.{0,40}(not (available|supported|found|allowed)|does not exist|no access|not have access|"
-                         r"requires? (a )?(higher|paid|pro|max)|upgrade)|invalid model|unknown model|model_not_found", re.I)
+                         r"requires? (a )?(higher|paid|pro|max)|upgrade)|invalid model|unknown model|model_not_found|"
+                         r"out of usage credits.{0,60}switch to another model", re.I)   # 요금제에 안 들어 있고 추가 크레딧으로만 쓰는 모델
 
 
 # ------------------------------------------------------------------ 설치 · 로그인 (터미널 창을 띄워 사용자가 직접)
