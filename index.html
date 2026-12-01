@@ -1168,7 +1168,23 @@ function isKR(p){ const c=String(p.country||'').toUpperCase(); if(c) return ['KR
   if(p.lat!=null) return p.lat>33&&p.lat<39&&p.lon>124&&p.lon<132; return /[가-힣]/.test(p.address||''); }
 const nvUrl=p=>'https://map.naver.com/p/search/'+encodeURIComponent(((p.address||'').split(' ').slice(0,2).join(' ')+' '+(p.name||'')).trim());
 const ggUrl=p=>'https://www.google.com/maps/search/?api=1&query='+encodeURIComponent((p.name||'')+(p.address?', '+p.address:''));
+// 화면이 http://localhost 라서 네이버 지도 스크립트가 인증·타일을 http:// 로 부른다.
+// 맥 앱(WKWebView)은 보안 규칙(ATS) 때문에 외부 http 요청을 막아 "키 인증 실패"가 뜬다 → 네이버 주소만 https 로 바꿔 부른다.
+let NVHTTPS=false;
+function nvHttps(){ if(NVHTTPS||location.protocol==='https:') return; NVHTTPS=true;
+  const RX=/^http:\/\/([^\/?#]*\.)?(naver\.com|naver\.net|pstatic\.net|navercorp\.com)([:\/?#]|$)/i;
+  // 네이버 지도 스크립트가 https 화면에서 쓰는 주소와 같게 바꾼다 (nrbe.map.naver.net 등은 https 를 지원하지 않음)
+  const MAPS=[['http://nrbe.map.naver.net/','https://nrbe.pstatic.net/'],['http://nrb.map.naver.net/','https://map.pstatic.net/nrb/'],
+              ['http://static.naver.net/','https://ssl.pstatic.net/static/']];
+  const up=u=>{ if(typeof u!=='string'||!RX.test(u)) return u; for(const [a,b] of MAPS) if(u.startsWith(a)) return b+u.slice(a.length); return 'https://'+u.slice(7); };
+  for(const C of [HTMLScriptElement,HTMLImageElement,HTMLLinkElement,HTMLIFrameElement]){
+    for(const prop of ['src','href']){ const d=Object.getOwnPropertyDescriptor(C.prototype,prop); if(!d||!d.set) continue;
+      Object.defineProperty(C.prototype,prop,{...d,set(v){ d.set.call(this,up(v)); }}); } }
+  const sa=Element.prototype.setAttribute; Element.prototype.setAttribute=function(n,v){ return sa.call(this,n,/^(src|href)$/i.test(n)?up(v):v); };
+  const xo=XMLHttpRequest.prototype.open; XMLHttpRequest.prototype.open=function(m,u,...r){ return xo.call(this,m,up(u),...r); };
+  const f=window.fetch; window.fetch=(u,...r)=>f.call(window,up(u),...r); }
 function loadNaver(id){ if(window.naver&&window.naver.maps) return Promise.resolve();
+  nvHttps();
   if(!NVLOAD) NVLOAD=new Promise((ok,no)=>{ window.navermap_authFailure=()=>{ document.querySelectorAll('.mapw .mbox').forEach(b=>b.innerHTML='<div class="merr">네이버 지도 키 인증에 실패했어요. 네이버 클라우드 콘솔에서 Dynamic Map이 켜져 있는지, Web 서비스 URL에 <b>http://localhost</b>가 등록됐는지 확인해 주세요.</div>'); };
     const sc=document.createElement('script'); sc.src='https://oapi.map.naver.com/openapi/v3/maps.js?ncpKeyId='+encodeURIComponent(id); sc.onload=ok; sc.onerror=()=>{NVLOAD=null;no()}; document.head.appendChild(sc); });
   return NVLOAD; }
