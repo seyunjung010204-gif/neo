@@ -566,6 +566,7 @@ pre.diff .dc{color:#7a6ff0}pre.diff .dh{color:var(--text2,#888)}pre.diff .df{fon
   <div class="opt admin-only"><span>GitHub<br><small id="ghHint" style="color:var(--text2,#888);font-size:12px">확인 중…</small></span><button class="msel" id="ghCheck" style="width:auto;padding:0 10px">다시 확인</button></div>
   <div class="opt admin-only"><span>Supabase 토큰<br><small style="color:var(--text2,#888);font-size:12px">만든 앱에 인터넷 DB 연결 · supabase.com → Account → Access Tokens</small></span><input id="sbTok" type="password" placeholder="입력 안 됨" autocomplete="off" style="width:170px;height:28px;border-radius:7px;border:.5px solid var(--line,rgba(0,0,0,.2));padding:0 8px;background:var(--fill2);color:var(--text);font-size:13px"></div>
   <div class="opt admin-only"><span>Vercel 토큰<br><small style="color:var(--text2,#888);font-size:12px">웹사이트 공개용 · vercel.com → Settings → Tokens</small></span><input id="vcTok" type="password" placeholder="입력 안 됨" autocomplete="off" style="width:170px;height:28px;border-radius:7px;border:.5px solid var(--line,rgba(0,0,0,.2));padding:0 8px;background:var(--fill2);color:var(--text);font-size:13px"></div>
+  <div class="opt"><span>네이버 지도·장소 검색·TMAP 대중교통<br><small id="shHint" style="color:var(--text2,#888);font-size:12px">확인 중…</small></span><span id="shDot" style="font-size:13px"></span></div>
   <div class="opt admin-only"><span>TMAP 앱 키 (대중교통)<br><small id="tmHint" style="color:var(--text2,#888);font-size:12px">버스·지하철 길찾기 · SK Open API</small></span><input id="tmKey" type="password" placeholder="입력 안 됨" autocomplete="off" style="width:170px;height:28px;border-radius:7px;border:.5px solid var(--line,rgba(0,0,0,.2));padding:0 8px;background:var(--fill2);color:var(--text);font-size:13px"></div>
   <div class="opt admin-only"><span>TMAP 하루 한도<br><small style="color:var(--text2,#888);font-size:12px">넘으면 자동으로 멈추고 네이버 지도 버튼으로 대신해요</small></span><input id="tmDaily" type="number" min="1" max="1000" style="width:80px;height:28px;border-radius:7px;border:.5px solid var(--line,rgba(0,0,0,.2));padding:0 8px;background:var(--fill2);color:var(--text);font-size:13px"></div>
   <div class="opt admin-only"><span>네이버 검색 Client ID<br><small style="color:var(--text2,#888);font-size:12px">음식점·장소 이름 검색 · NAVER API HUB</small></span><input id="nsId" placeholder="입력 안 됨" autocomplete="off" spellcheck="false" style="width:170px;height:28px;border-radius:7px;border:.5px solid var(--line,rgba(0,0,0,.2));padding:0 8px;background:var(--fill2);color:var(--text);font-size:13px"></div>
@@ -1125,7 +1126,11 @@ $('#sbTok').onchange=async()=>{ const v=$('#sbTok').value.trim(); await api('/ap
 api('/api/settings').then(r=>r.json()).then(x=>{ $('#vcTok').placeholder=x.vercel_set?'저장됨 (바꾸려면 입력)':'입력 안 됨'; }).catch(()=>{});
 $('#vcTok').onchange=async()=>{ const v=$('#vcTok').value.trim(); await api('/api/settings',{method:'POST',body:JSON.stringify({vercel:{token:v}})}); $('#vcTok').value=''; $('#vcTok').placeholder=v?'저장됨 (바꾸려면 입력)':'입력 안 됨'; toast(v?'Vercel 토큰을 저장했어요':'Vercel 토큰을 지웠어요'); };
 api('/api/settings').then(r=>r.json()).then(x=>{ $('#nsId').value=x.naver_search_id||''; $('#nsSec').placeholder=x.naver_search_secret_set?'저장됨 (바꾸려면 입력)':'입력 안 됨'; }).catch(()=>{});
-function tmLoad(){ api('/api/settings').then(r=>r.json()).then(x=>{ $('#tmKey').placeholder=x.tmap_set?'저장됨 (바꾸려면 입력)':'입력 안 됨'; $('#tmDaily').value=x.tmap_daily||10; $('#tmHint').textContent='버스·지하철 길찾기 · 오늘 '+(x.tmap_used||0)+' / '+(x.tmap_daily||10)+'회 사용'; }).catch(()=>{}); }
+function shLoad(x){ const s=x.shared||{}, n=['naver_map','naver_search','tmap'].filter(k=>s[k]).length, mine=!!(x.naver_secret_set||x.naver_search_secret_set||(x.tmap_set&&!x.tmap_shared));
+  $('#shHint').textContent=n?(x.is_admin?'내 키를 NEO 회원 모두가 같이 써요 (키 값은 관리자만 보여요)':'관리자 키로 연결됨 · 따로 넣을 필요 없어요'):mine?'이 컴퓨터에 넣은 키로 연결됨':'NEO 회원으로 로그인하면 자동으로 연결돼요';
+  $('#shDot').textContent=(n||mine)?'✅ 연결됨':'⚪ 연결 안 됨';
+  if(x.is_admin){ for(const [id,set,k] of [['tmKey',x.tmap_set&&!x.tmap_shared,'tmap'],['nsSec',x.naver_search_secret_set,'naver_search'],['nvSec',x.naver_secret_set,'naver_map']]) if(!set&&s[k]) $('#'+id).placeholder='서버에 저장됨 (이 컴퓨터엔 없음)'; } }
+function tmLoad(){ api('/api/settings').then(r=>r.json()).then(x=>{ shLoad(x); $('#tmKey').placeholder=x.tmap_set&&!x.tmap_shared?'저장됨 (바꾸려면 입력)':'입력 안 됨'; $('#tmDaily').value=x.tmap_daily||10; $('#tmHint').textContent='버스·지하철 길찾기 · 오늘 '+(x.tmap_used||0)+' / '+(x.tmap_daily||10)+'회 사용'; }).catch(()=>{}); }
 tmLoad();
 $('#tmKey').onchange=async()=>{ const v=$('#tmKey').value.trim(); await api('/api/settings',{method:'POST',body:JSON.stringify({tmap:{key:v}})}); $('#tmKey').value=''; MAPCFG=null; tmLoad(); toast(v?'TMAP 앱 키를 저장했어요':'TMAP 앱 키를 지웠어요'); };
 $('#tmDaily').onchange=async()=>{ await api('/api/settings',{method:'POST',body:JSON.stringify({tmap:{daily:+$('#tmDaily').value||10}})}); tmLoad(); toast('하루 한도: '+$('#tmDaily').value+'회'); };
@@ -1158,7 +1163,7 @@ init();
 
 // ---------------------------------------------------------------- 답변 속 지도 (한국: 네이버 지도, 외국: Google 지도)
 let MAPCFG=null, NVLOAD=null; const MAPCACHE=new Map();
-async function mapCfg(){ if(!MAPCFG){ try{ MAPCFG=await (await api('/api/settings')).json(); }catch(e){ MAPCFG={}; } } return MAPCFG; }
+async function mapCfg(){ if(!MAPCFG||(!MAPCFG.naver_id&&!MAPCFG.map_id&&Date.now()-(MAPCFG._t||0)>20000)){ try{ MAPCFG=await (await api('/api/settings')).json(); MAPCFG._t=Date.now(); }catch(e){ MAPCFG={_t:Date.now()}; } } return MAPCFG; }
 function isKR(p){ const c=String(p.country||'').toUpperCase(); if(c) return ['KR','KOR','대한민국','한국','SOUTH KOREA'].includes(c);
   if(p.lat!=null) return p.lat>33&&p.lat<39&&p.lon>124&&p.lon<132; return /[가-힣]/.test(p.address||''); }
 const nvUrl=p=>'https://map.naver.com/p/search/'+encodeURIComponent(((p.address||'').split(' ').slice(0,2).join(' ')+' '+(p.name||'')).trim());

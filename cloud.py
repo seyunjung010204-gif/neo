@@ -297,7 +297,8 @@ _SH = {"t": 0, "v": {}}
 
 def shared_status(fresh=False):
     """관리자가 공유한 키 상태 (값은 받지 않는다) → {naver_map, naver_search, tmap, admin} / 로그인 안 했으면 {}"""
-    if not fresh and time.time() - _SH["t"] < 600:
+    # 받은 상태는 10분, 못 받았으면(로그인 전·연결 실패) 20초만 기억한다 — 로그인하자마자 바로 쓰이게
+    if not fresh and time.time() - _SH["t"] < (600 if _SH["v"] else 20):
         return _SH["v"]
     v = {}
     try:

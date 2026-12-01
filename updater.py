@@ -108,8 +108,15 @@ def check(download=True):
         if fonts.exists() and not (root / "toolkit" / "fonts").exists():
             shutil.copytree(fonts, root / "toolkit" / "fonts")
         if dst.exists():
-            shutil.rmtree(dst)
-        root.rename(dst)
+            shutil.rmtree(dst, ignore_errors=True)
+        for i in range(10):      # 윈도우: 백신이 막 푼 파일을 검사하는 동안 폴더 이름 바꾸기가 거부될 수 있다
+            try:
+                root.rename(dst)
+                break
+            except OSError:
+                time.sleep(1.5)
+        else:
+            shutil.copytree(root, dst, dirs_exist_ok=True)
         shutil.rmtree(tmp, ignore_errors=True)
         (VERSIONS / "current").write_text(tag, encoding="utf-8")
         STATE["ready"] = tag
