@@ -297,6 +297,9 @@ def system_prompt(skill_dir, tools, work, user_folder=False, kind="chat", hint="
         parts.append("# 사용자에 대해 기억하고 있는 것\n" + mem)
     if SCOPE.get():
         parts.append(SCOPE.get())
+    pt = prefs_text()
+    if pt:
+        parts.append(pt)
     if kind == "code":
         parts.append(CODE_PROMPT.format(work=work))
         for name in ("CLAUDE.md", "AGENTS.md"):
@@ -916,6 +919,64 @@ def remember_from(text):
     return new
 
 
+REFUSE = re.compile(r"^\s*(죄송하지만|죄송합니다[,.]?\s*(하지만|그|이)|저는\s*(이|그)\s*(요청|내용)|이\s*요청은\s*(도와|처리|제공)|도와\s*드릴\s*수\s*없|"
+                    r"I('m| am) sorry,? but I can|I can(no|')t (help|assist|provide|do that)|I won't be able)", re.I)
+
+
+STUDY_PROMPT = ("# 학습 모드 (학생)\n"
+                "- 답을 바로 다 주지 말고, 사용자가 스스로 이해하도록 단계별로 이끈다. 먼저 지금 무엇을 알고 있는지 한두 개 질문으로 확인한다.\n"
+                "- 개념은 쉬운 말과 예시로 설명하고, 핵심을 3줄 이내로 정리한 뒤 확인 문제(객관식이나 짧은 서술) 1~2개를 낸다.\n"
+                "- 사용자가 답하면 맞고 틀린 이유를 짚고 다음 단계로 간다. 과제·시험 답을 그대로 써 달라고 하면 풀이 방법을 같이 밟아 가자고 제안한다.\n"
+                "- 끝날 때 오늘 배운 것 요약과 복습용 플래시카드 3장(앞: 질문 / 뒤: 답)을 준다.")
+
+
+def refused(out):
+    """안전장치에 걸려 거절한 짧은 답인지 (설정 → 고급 → 메시지가 막히면 다른 AI로 전환)."""
+    t = (out or "").strip()
+    return 0 < len(t) < 700 and bool(REFUSE.search(t))
+
+
+def settings_flag(k):
+    return cloud.settings().get(k, True) is not False
+
+
+def prefs_text():
+    """설정 → 기능·고급·브라우저·컴퓨터 사용을 모든 AI(Nexus·Claude·GPT·Gemini)가 따르도록 지침으로 만든다."""
+    st = cloud.settings()
+    L = []
+    if st.get("feat_charts", True):
+        L.append("- 수치 비교·추세·비율·흐름·구조를 그림으로 보면 훨씬 이해가 쉬울 때만 채팅 안에 차트나 다이어그램을 넣는다. "
+                 "다이어그램은 ```mermaid 코드 블록(flowchart·sequenceDiagram·mindmap 등), 차트는 ```chart 코드 블록에 JSON "
+                 '{"type":"bar|line|pie","title":"제목","labels":["가","나"],"series":[{"name":"계열","data":[1,2]}],"unit":"단위"} 로 쓴다.')
+    else:
+        L.append("- 채팅에 차트·다이어그램 코드 블록(mermaid, chart)을 넣지 않는다.")
+    if st.get("feat_files") is False:
+        L.append("- 사용자가 '파일 생성 및 편집'을 꺼 두었다. 문서·PPT·엑셀·PDF 파일을 만들지 말고 채팅 안에서 답한다. "
+                 "사용자가 파일을 콕 집어 요청하면 '설정 → 기능에서 파일 생성을 켜면 만들 수 있어요'라고 짧게 알린다.")
+    if st.get("feat_files_net") is False:
+        L.append("- 파일을 만들 때 인터넷에서 도구·패키지를 내려받지 않는다 (pip·npm·curl·wget 금지). 이미 있는 도구로만 만든다.")
+    ds = st.get("design_system") or {}
+    if isinstance(ds, dict) and any(str(v).strip() for v in ds.values()):
+        L.append("- 디자인·PPT·웹페이지·프로토타입·차트를 만들 때는 사용자의 디자인 시스템을 그대로 따른다: "
+                 + " / ".join(f"{k}: {v}" for k, v in (("이름", ds.get("name")), ("색상", ds.get("colors")), ("글꼴", ds.get("fonts")),
+                                                       ("컴포넌트·규칙", ds.get("notes"))) if str(v or "").strip()))
+    rules = st.get("site_rules") or {}
+    allow = [d for d, v in rules.items() if v != "block"]
+    block = [d for d, v in rules.items() if v == "block"]
+    if st.get("site_default", "allow") == "block":
+        L.append("- 웹은 사용자가 허용한 사이트만 열거나 가져온다: " + (", ".join(allow) or "(허용한 사이트 없음 — 웹 검색 결과 요약만)"))
+    if block:
+        L.append("- 다음 사이트는 열거나 가져오지 않는다: " + ", ".join(block))
+    if st.get("cu_on"):
+        den = ", ".join(st.get("cu_denied") or []) or "없음"
+        L.append("- 컴퓨터 사용(neo_computer 도구)이 켜져 있다. 앱 화면을 직접 다뤄야 할 때만 쓰고, 먼저 computer_screenshot으로 화면을 확인한 뒤 "
+                 f"클릭·입력한다. 결제·전송·계정 변경·비밀번호 입력은 하지 않는다. 사용자가 거부한 앱: {den}")
+    if st.get("conn_suggest", True):
+        L.append("- NEO 기능(에이전트 브라우저, 컴퓨터 사용, GitHub 연결, 파일 생성)이 꺼져 있어서 요청을 끝내기 어렵다면, "
+                 "답 끝에 '설정 → ○○에서 켜면 바로 할 수 있어요'라고 한 줄로만 제안한다.")
+    return "# 사용자가 설정한 작업 방식\n" + "\n".join(L) if L else ""
+
+
 def profile_text(limit=6000):
     """오프라인 전용 문장을 뺀 사용자 프로필 (온라인 AI에게도 같은 규칙을 준다)."""
     st = cloud.settings()
@@ -927,6 +988,9 @@ def profile_text(limit=6000):
         head += "\n\n[사용자에 대해 기억하고 있는 것 — 답할 때 자연스럽게 반영한다]\n" + mem
     if SCOPE.get():
         head += "\n\n" + SCOPE.get()
+    pt = prefs_text()
+    if pt:
+        head += "\n\n" + pt
     f = CONFIG / "CLAUDE.md"
     if not f.exists():
         return head
@@ -1419,6 +1483,15 @@ class CloudRun:
             if self.stop.is_set() or getattr(self, "offline", False):
                 break
             out, ok = self.agent(who, role, make_prompt(who), **kw)
+            if ok and refused(out) and role in ("답변", "실행") and settings_flag("flag_switch"):
+                nxt = next((w for w in order[i + 1:] if not cloud.cooling(w)), None)
+                if nxt and settings_flag("flag_noask"):
+                    self.emit({"badge": f"{cloud.NAMES[who]}가 이 요청을 거절해서 {cloud.NAMES[nxt]}로 바꿔 이어서 합니다"})
+                    if kw.get("stream"):
+                        self.emit({"replace": ""})
+                    continue
+                if nxt:
+                    self.emit({"switch_offer": {"from": who, "to": nxt, "name": cloud.NAMES[nxt]}})
             if ok:
                 return who, out, True
             nxt = next((cloud.NAMES[w] for w in order[i + 1:] if not cloud.cooling(w)), "로컬 AI")
@@ -1531,6 +1604,17 @@ class CloudRun:
             p.parent.mkdir(exist_ok=True)
             p.write_bytes(base64.b64decode(b64))
             images.append(str(p))
+        if d.get("screen"):          # 화면 공유: 보낼 때마다 지금 화면을 찍어 Nexus의 모든 AI에게 같이 보여 준다
+            try:
+                import neo_computer
+                f = self.work / ".neo" / "screens" / f"share-{int(time.time())}.png"
+                if neo_computer.capture_to(f, 1600):
+                    images.insert(0, str(f))
+                    self.emit({"badge": "화면 공유 · 지금 화면을 " + ("세 AI가 함께" if self.target == "meeting" else "같이") + " 보고 있어요"})
+                else:
+                    self.emit({"badge": "화면을 찍지 못했어요 · 맥은 시스템 설정 → 화면 기록에서 NEO를 허용해 주세요"})
+            except Exception:
+                pass
         imgs = ("[첨부 이미지 — 파일을 열어 확인한다]\n" + "\n".join(images) + "\n") if images else ""
         hist = _hist(msgs)
         ctx = cloud.realtime_context(True)
@@ -1815,7 +1899,7 @@ class H(BaseHTTPRequestHandler):
 
     def do_GET(self):
         p = urllib.parse.unquote(self.path.split("?")[0])
-        if p in ("/onboard.js", "/workspace.js"):
+        if p in ("/onboard.js", "/workspace.js", "/prefs.js"):
             b = (APP / p[1:]).read_bytes()
             self.send_response(200)
             self.send_header("Content-Type", "application/javascript; charset=utf-8")
@@ -2056,6 +2140,18 @@ class H(BaseHTTPRequestHandler):
             return self.send_json(limits.all_limits("force=1" in self.path))
         if p == "/api/projects":
             return self.send_json({"projects": meta.projects(), "sections": meta.sections()})
+        if p == "/api/leo":
+            f = DATA / "leo.json"
+            try:
+                lc = json.loads(f.read_text(encoding="utf-8"))
+            except Exception:
+                lc = {"id": "leo", "title": meta.leo()["name"], "kind": "chat", "model": "cloud:meeting", "messages": [], "updated": time.time()}
+                f.write_text(json.dumps(lc, ensure_ascii=False), encoding="utf-8")
+            unread = bool(lc.get("unread"))
+            if unread and "seen=1" in self.path:
+                lc["unread"] = False
+                f.write_text(json.dumps(lc, ensure_ascii=False), encoding="utf-8")
+            return self.send_json(dict(meta.leo(), unread=unread, tasks=[t for t in sched_load() if t.get("leo")]))
         if p == "/api/devices":
             return self.send_json(meta.devices())
         if p == "/api/artifacts":
@@ -2391,7 +2487,7 @@ class H(BaseHTTPRequestHandler):
                     threading.Thread(target=sched_run, args=(dict(t),), daemon=True).start()
             elif isinstance(b.get("task"), dict):
                 t = b["task"]
-                keep = ("id", "title", "prompt", "every", "time", "days", "minutes", "model", "team", "models", "effort", "folder", "enabled")
+                keep = ("id", "title", "prompt", "every", "time", "days", "minutes", "model", "team", "models", "effort", "folder", "enabled", "leo")
                 t = {k: t[k] for k in keep if k in t}
                 if not (t.get("prompt") or "").strip():
                     return self.send_json({"ok": False, "error": "할 일을 적어 주세요"})
@@ -2682,6 +2778,20 @@ class H(BaseHTTPRequestHandler):
             cloud.DEVICE_LOC.write_text(json.dumps(rec, ensure_ascii=False), encoding="utf-8")
             cloud._cache.pop("loc", None); cloud._cache.pop("wx", None)
             return self.send_json({"ok": True})
+        if self.path == "/api/leo":
+            return self.send_json(meta.leo_save(self.body()))
+        if self.path in ("/api/devices/signout", "/api/devices/trust", "/api/devices/forget"):
+            b = self.body()
+            try:
+                if self.path.endswith("signout"):
+                    r = meta.device_signout(str(b.get("id") or ""))
+                elif self.path.endswith("trust"):
+                    r = meta.device_trust(str(b.get("id") or ""), bool(b.get("on")))
+                else:
+                    r = meta.device_forget(str(b.get("id") or ""))
+            except Exception as e:
+                r = {"ok": False, "error": f"처리하지 못했어요 ({type(e).__name__})"}
+            return self.send_json(r)
         if self.path == "/api/settings":
             st = cloud.settings()
             body = self.body()
@@ -2717,7 +2827,10 @@ class H(BaseHTTPRequestHandler):
                         nm[k] = str(body["naver_map"][k] or "").strip()
                 st["naver_map"] = nm
                 cloud._GEO.clear()
-            st.update({k: v for k, v in body.items() if k in ("city", "models", "effort", "always_meeting", "assistant_name", "team_presets", "main_team", "depth", "suggest", "recap", "dyn_flow", "device_name")})
+            st.update({k: v for k, v in body.items() if k in ("city", "models", "effort", "always_meeting", "assistant_name", "team_presets", "main_team", "depth", "suggest", "recap", "dyn_flow", "device_name",
+                                                         "feat_artifacts", "feat_charts", "feat_files", "feat_files_net", "design_system", "cu_on", "cu_restore", "cu_denied",
+                                                         "browser_pref", "voice_lang", "voice_name", "voice_rate", "site_default", "site_rules", "conn_mode", "conn_suggest",
+                                                         "flag_switch", "flag_noask", "kbd")})
             if not st.get("city"):
                 st.pop("city", None)
             cloud.SETTINGS.write_text(json.dumps(st, ensure_ascii=False, indent=1), encoding="utf-8")
@@ -2767,6 +2880,16 @@ class H(BaseHTTPRequestHandler):
             SCOPE.set(meta.scope_text(safe_id(d.get("conv") or ""), d.get("project") or ""))
         except Exception:
             SCOPE.set("")
+        extra = []
+        if d.get("study"):
+            extra.append(STUDY_PROMPT)
+        if safe_id(d.get("conv") or "") == "leo":
+            extra.append(meta.leo_prompt([t for t in sched_load() if t.get("leo")]))
+        if d.get("screen"):
+            extra.append("# 화면 공유 중\n- 사용자가 화면을 공유하고 있다. 첨부 이미지 중 'share-'로 시작하는 파일이 사용자의 지금 컴퓨터 화면이다. "
+                         "화면에 보이는 내용을 근거로 답하고, 어디를 눌러야 하는지 등은 화면 속 위치로 설명한다.")
+        if extra:
+            SCOPE.set((SCOPE.get() + "\n\n" + "\n\n".join(extra)).strip())
         folder = os.path.expanduser(d.get("folder") or "")
         work = Path(folder).resolve() if folder and os.path.isdir(folder) else WORK / safe_id(d.get("conv"))
         if not folder:
@@ -2799,7 +2922,8 @@ class H(BaseHTTPRequestHandler):
                             pass
 
     def _chat(self, d):
-        cloud.OV.set({"models": d.get("ai_models") or {}, "effort": d.get("ai_effort") or {}})
+        cloud.OV.set({"models": d.get("ai_models") or {}, "effort": d.get("ai_effort") or {},
+                      "tools": meta.leo()["tools"] if safe_id(d.get("conv") or "") == "leo" else {}})
         model = d.get("model") or "qwen3:14b"
         offline_fallback, headers_sent = False, False
         if model.startswith("cloud:"):
@@ -3089,6 +3213,25 @@ def sched_run(t):
         with _SCHED_LOCK:
             _SCHED_RUNNING.discard(t["id"])
     ai["content"] = "\n\n".join(x["text"] for x in parts if x["type"] == "text")
+    if t.get("leo"):              # 레오의 할 일: 결과를 레오 대화에 이어 붙이고 '안 읽음'으로 표시
+        f = DATA / "leo.json"
+        try:
+            lc = json.loads(f.read_text(encoding="utf-8"))
+        except Exception:
+            lc = {"id": "leo", "title": meta.leo()["name"], "kind": "chat", "model": body["model"], "messages": []}
+        lc["messages"] += [{"role": "user", "content": body["messages"][0]["content"], "display": "⏰ " + (t.get("title") or "할 일"), "leo_task": True}, ai]
+        lc.update(updated=time.time(), unread=True, pinned=True)
+        f.write_text(json.dumps(lc, ensure_ascii=False), encoding="utf-8")
+        try:
+            (DATA / f"{cid}.json").unlink()
+        except OSError:
+            pass
+        lst = sched_load()
+        for x in lst:
+            if x.get("id") == t["id"]:
+                x.update(last_conv="leo", last_ok=not ai.get("error"), last_done=time.time())
+        sched_save(lst)
+        return
     conv = {"id": cid, "title": f"[예약] {t.get('title') or (t.get('prompt') or '')[:30]} · {time.strftime('%m/%d %H:%M')}",
             "kind": body["kind"], "model": body["model"], "folder": folder, "updated": time.time(),
             "messages": [{"role": "user", "content": body["messages"][0]["content"], "display": body["messages"][0]["content"]}, ai]}

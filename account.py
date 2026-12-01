@@ -161,7 +161,7 @@ def logout():
     t = token()
     if t:
         try:
-            _req("POST", "/auth/v1/logout", {}, token=t)
+            _req("POST", "/auth/v1/logout?scope=local", {}, token=t)     # 이 기기만 (다른 기기는 그대로)
         except AuthError:
             pass
     SESSION.unlink(missing_ok=True)
@@ -369,6 +369,10 @@ def _switch_owner():
 
 
 def after_login():
+    try:
+        (SESSION.parent / "login_at").write_text(str(time.time()))
+    except Exception:
+        pass
     _switch_owner()
     threading.Thread(target=lambda: _safe(sync_all), daemon=True).start()
 

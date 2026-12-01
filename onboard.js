@@ -17,7 +17,8 @@ window.yeyo=w=>{ w=String(w||''); const c=w.charCodeAt(w.length-1);
 
 /* ---------------- 시작 화면: NEO 글자가 구슬에 빨려 들어가고, 그 구슬이 메인 화면의 구슬 자리로 날아가 박힌다 ---------------- */
 const RM=matchMedia('(prefers-reduced-motion: reduce)').matches;
-function splash(){ return new Promise(res0=>{ let done=false; const res=v=>{ if(!done){ done=true; res0(v); } };
+function splash(){ const L=document.querySelector('#splash.ld'); if(L&&window.NEO_LOAD) return NEO_LOAD.ready().then(()=>L);
+  return new Promise(res0=>{ let done=false; const res=v=>{ if(!done){ done=true; res0(v); } };
   const s=document.createElement('div'); s.id='splash';
   const letters=Array.from(NEO_NAME.toUpperCase()).map(ch=>`<span class="sp-l">${ch===' '?'&nbsp;':esc(ch)}</span>`).join('');
   s.innerHTML=`<div class="sp-bg"></div><div class="sp-orb"><div class="neo-orb"><i></i><b></b></div></div><div class="sp-word">${letters}</div>`;
@@ -44,7 +45,7 @@ function splash(){ return new Promise(res0=>{ let done=false; const res=v=>{ if(
 /* 구슬을 target(메인 화면 또는 로그인 화면의 구슬) 자리로 날려 보내 박고, 시작 화면을 걷는다 */
 function land(s,target){ if(!s||s._landed) return; s._landed=true;
   const bg=s.querySelector('.sp-bg'), o=s.querySelector('.sp-orb'), w=s.querySelector('.sp-word');
-  if(w) w.style.opacity=0;
+  if(w) w.style.opacity=0; s.querySelectorAll('.ld-ring,.ld-info').forEach(x=>x.style.opacity=0);
   const r=target&&target.getBoundingClientRect();
   if(RM||!o||!r||!r.width){ s.animate([{opacity:1},{opacity:0}],{duration:RM?120:320,fill:'forwards'}).onfinish=()=>s.remove(); return; }
   target.style.visibility='hidden';
@@ -293,6 +294,8 @@ async function settingsBlock(){
   if(st) ['claude','codex','gemini','liner'].forEach(k=>{ const r=document.querySelector('#mdl_'+k); if(r) r.closest('.opt').style.display=st.ais.includes(k)?'':'none'; });
 }
 window.NEO_settingsBlock=settingsBlock;
+window.NEO_feedback=t=>feedbackView(t);
+window.NEO_openLogin=()=>{ openGate(); authView('login'); };
 
 
 /* ---------------- 관리자(소유자) 표시 ---------------- */
@@ -491,11 +494,13 @@ body:not(.is-admin) .admin-only{display:none!important}
 async function boot(){
   const sp=splash();
   const meP=J('/api/auth/me').catch(()=>null);
-  const s=await sp; const me=await meP;
+  const me=await meP; window.NEO_LOAD&&NEO_LOAD('auth');
   NEO_ME=me&&me.user||null; setAdmin(me);
   const offline=ls.get('neo_offline','')==='1';
   let st=null;
   if(NEO_ME||offline){ st=await J('/api/ai/status').catch(()=>null); if(st&&st.assistant_name){ NEO_NAME=st.assistant_name; ls.set('neo_aname',NEO_NAME); } }
+  window.NEO_LOAD&&NEO_LOAD('ai');
+  const s=await sp;
   const needAuth = !NEO_ME && !offline && me && me.configured;
   const needWizard = st && !st.configured;
   if(needAuth||needWizard){

@@ -33,6 +33,28 @@ let CODEDIR: String = {
     return APPDIR
 }()
 let URL_STR = "http://localhost:\(PORT)/"
+let SPLASH_HTML = #"""
+<!doctype html><html><head><meta charset="utf-8"><style>
+html,body{margin:0;height:100%;background:#fff;font-family:-apple-system,"Segoe UI",sans-serif;overflow:hidden}
+@media (prefers-color-scheme:dark){html,body{background:#1C1C1E}.t{color:#98989D}}
+.w{position:absolute;inset:0;background:radial-gradient(60% 50% at 50% 50%,rgba(124,108,255,.16),transparent 70%)}
+.o{position:absolute;left:50%;top:50%;width:96px;height:96px;margin:-48px;border-radius:50%;background:radial-gradient(circle at 35% 30%,#fff 0,#C9C2FF 18%,#7C6CFF 52%,#3B33C8 100%);box-shadow:0 0 40px rgba(124,108,255,.55);animation:b 2.4s ease-in-out infinite}
+@keyframes b{50%{transform:scale(1.05);filter:brightness(1.2)}}
+svg{position:absolute;left:50%;top:50%;width:200px;height:200px;margin:-100px;transform:rotate(-90deg)}
+.k{fill:none;stroke:rgba(128,128,128,.18);stroke-width:3}.r{fill:none;stroke:url(#g);stroke-width:4;stroke-linecap:round;stroke-dasharray:100;stroke-dashoffset:100}
+.s{position:absolute;left:50%;top:50%;width:9px;height:9px;margin:-4.5px;border-radius:50%;background:var(--c);box-shadow:0 0 10px var(--c);animation:p var(--d) linear infinite}
+@keyframes p{from{transform:rotate(var(--o)) translateX(118px)}to{transform:rotate(calc(var(--o) + 360deg)) translateX(118px)}}
+.i{position:absolute;left:0;right:0;top:calc(50% + 122px);text-align:center}
+.n{font:700 30px/1 -apple-system,"Segoe UI",sans-serif;font-variant-numeric:tabular-nums;color:#7C6CFF}.n small{font-size:15px}
+.t{margin-top:8px;font-size:12.5px;color:#6E6E73}
+</style></head><body><div class="w"></div>
+<svg viewBox="0 0 200 200"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#7C6CFF"/><stop offset=".55" stop-color="#FF6FB5"/><stop offset="1" stop-color="#40C8E0"/></linearGradient></defs><circle class="k" cx="100" cy="100" r="92"/><circle class="r" id="r" cx="100" cy="100" r="92" pathLength="100"/></svg>
+<i class="s" style="--c:#D97757;--d:2.4s;--o:0deg"></i><i class="s" style="--c:#10A37F;--d:3.1s;--o:120deg"></i><i class="s" style="--c:#4C8DF6;--d:3.9s;--o:240deg"></i>
+<div class="o"></div><div class="i"><div class="n"><b id="n">0</b><small>%</small></div><div class="t" id="t">NEO를 깨우는 중</div></div>
+<script>var T=3,v=0,t0=Date.now();function P(x,l){T=x;if(l)document.getElementById('t').textContent=l;}
+(function f(){var g=Math.min(T+6,T+(Date.now()-t0)/1500);v+=(g-v)*.06;document.getElementById('n').textContent=Math.floor(v);document.getElementById('r').style.strokeDashoffset=100-v;requestAnimationFrame(f);})();</script>
+</body></html>
+"""#
 
 final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler, WKUIDelegate, WKNavigationDelegate, NSWindowDelegate, CLLocationManagerDelegate {
     let geo = CLLocationManager()
@@ -72,17 +94,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         splash.textColor = .secondaryLabelColor
         splash.font = .systemFont(ofSize: 13)
         splash.translatesAutoresizingMaskIntoConstraints = false
-        web.addSubview(splash)
+        web.addSubview(splash); splash.isHidden = true
         NSLayoutConstraint.activate([splash.centerXAnchor.constraint(equalTo: web.centerXAnchor),
                                      splash.centerYAnchor.constraint(equalTo: web.centerYAnchor)])
         window.makeKeyAndOrderFront(nil)
         layoutTrafficLights()
         NSApp.activate(ignoringOtherApps: true)
 
+        web.loadHTMLString(SPLASH_HTML, baseURL: nil)       // 서버가 켜지는 동안에도 진행률 애니메이션
+        let step: (Int, String) -> Void = { p, l in DispatchQueue.main.async { self.web.evaluateJavaScript("P(\(p),'\(l)')", completionHandler: nil) } }
         DispatchQueue.global().async {
+            step(8, "로컬 AI 엔진 확인 중")
             self.ensureOllama()
+            step(18, "NEO 서버 시작 중")
             self.ensureServer()
-            DispatchQueue.main.async { self.web.load(URLRequest(url: URL(string: URL_STR)!)); self.startLocation() }
+            step(30, "화면 여는 중")
+            DispatchQueue.main.async { self.web.load(URLRequest(url: URL(string: URL_STR + "?b=30")!)); self.startLocation() }
         }
     }
 

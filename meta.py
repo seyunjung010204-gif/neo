@@ -185,12 +185,99 @@ def rc_unpair(phone):
     return s
 
 
+DEV = {"cloud": {}, "first": 0}
+
+
+def _own_row():
+    t = account.token()
+    if not t:
+        return {}
+    try:
+        r = account._req("GET", f"/rest/v1/sync_items?select=data&kind=eq.device&key=eq.{account.device_id()}&limit=1", token=t)
+        return (r[0].get("data") or {}) if r else {}
+    except Exception:
+        return {}
+
+
+def _where():
+    st = _rj(UD / "settings.json", {})
+    if st.get("city"):
+        return st["city"]
+    try:
+        import cloud
+        loc = cloud.device_location() or (cloud.location() if cloud.online() else None) or {}
+        return loc.get("city", "")
+    except Exception:
+        return ""
+
+
 def _beat():
+    """이 기기가 지금 켜져 있다고 계정에 알린다. 다른 기기가 '로그아웃'을 눌렀으면 여기서 로그아웃한다."""
+    if not account.token():
+        return
+    cur = _own_row()
+    DEV["cloud"] = cur
+    if cur.get("signout_req"):
+        try:
+            at = float((account.SESSION.parent / "login_at").read_text())
+        except Exception:
+            at = 0
+        if float(cur.get("signout_at") or 0) > at:
+            account.logout()
+            return
+        cur.pop("signout_req", None)        # 로그아웃 요청 뒤에 다시 로그인했다 → 요청 지우기
     s = rc_state()
     d = device()
     d.update(remote=bool(s.get("on")), seen=time.time(), version=(Path(__file__).parent / "VERSION").read_text().strip()
-             if (Path(__file__).parent / "VERSION").exists() else "")
-    account.push_async("device", d["id"], d)
+             if (Path(__file__).parent / "VERSION").exists() else "", where=_where() or cur.get("where", ""),
+             trusted=cur.get("trusted", True), first=cur.get("first") or time.time(), signed_in=True)
+    account.push("device", d["id"], d)
+
+
+def device_trusted():
+    return DEV["cloud"].get("trusted", True) is not False
+
+
+def device_signout(dev_id):
+    """다른 기기를 원격 로그아웃: 그 기기가 다음 확인(최대 5분) 때 스스로 로그아웃한다. 이 기기면 바로."""
+    if dev_id == account.device_id():
+        account.logout()
+        return {"ok": True, "now": True}
+    t = account.token()
+    r = account._req("GET", f"/rest/v1/sync_items?select=data&kind=eq.device&key=eq.{dev_id}&limit=1", token=t)
+    d = (r[0].get("data") or {}) if r else {}
+    d.update(signout_req=True, signout_at=time.time())
+    account.push("device", dev_id, d)
+    return {"ok": True}
+
+
+def device_trust(dev_id, on):
+    t = account.token()
+    r = account._req("GET", f"/rest/v1/sync_items?select=data&kind=eq.device&key=eq.{dev_id}&limit=1", token=t)
+    d = (r[0].get("data") or {}) if r else {}
+    d["trusted"] = bool(on)
+    account.push("device", dev_id, d)
+    if dev_id == account.device_id():
+        DEV["cloud"] = d
+    return {"ok": True}
+
+
+def device_forget(dev_id):
+    account.push("device", dev_id, {}, deleted=True)
+    return {"ok": True}
+
+
+def _heart():
+    time.sleep(15)
+    while True:
+        try:
+            _beat()
+        except Exception:
+            pass
+        time.sleep(300)
+
+
+threading.Thread(target=_heart, daemon=True).start()
 
 
 def _rows(kind, since):
@@ -233,8 +320,8 @@ def _poll():
                 if r["key"] in RC["seen"] or d.get("device") != me:
                     continue
                 RC["seen"].add(r["key"])
-                if d.get("phone") not in ok:
-                    continue            # 페어링하지 않은 기기의 명령은 무시
+                if d.get("phone") not in ok or not device_trusted():
+                    continue            # 페어링하지 않은 휴대폰, 또는 '신뢰하지 않음'으로 바꾼 이 컴퓨터는 명령을 받지 않는다
                 RC["inbox"].append({"id": r["key"], "conv": d.get("conv") or "", "text": (d.get("text") or "")[:20000],
                                     "project": d.get("project") or "", "phone": d.get("phone")})
                 account.push_async("rc_cmd", r["key"], dict(d, status="받음"), deleted=True)
@@ -327,7 +414,10 @@ def devices():
     out = []
     for r in rows:
         d = r.get("data") or {}
+        if not d:
+            continue
         d["id"] = r["key"]
+        d["updated"] = account._ts(r.get("updated_at")) if r.get("updated_at") else 0
         d["me"] = r["key"] == me["id"]
         out.append(d)
     if not any(d["me"] for d in out):
@@ -356,3 +446,43 @@ def artifacts(limit=300):
                     if len(out) >= limit:
                         return out
     return out
+
+
+# ---------------- 레오: 항상 켜져 있는 개인 에이전트 ----------------
+LEO_DEF = {"name": "레오", "color": "#8B5CF6", "emoji": "🦁", "tools": {"browser": True, "computer": False, "github": True}, "about": ""}
+
+
+def leo():
+    v = dict(LEO_DEF)
+    v.update(_rj(UD / "leo.json", {}))
+    v["tools"] = dict(LEO_DEF["tools"], **(v.get("tools") or {}))
+    return v
+
+
+def leo_save(b):
+    v = leo()
+    for k in ("name", "color", "emoji", "about"):
+        if k in b:
+            v[k] = str(b[k] or "")[:4000] or LEO_DEF[k]
+    if isinstance(b.get("tools"), dict):
+        v["tools"].update({k: bool(x) for k, x in b["tools"].items() if k in LEO_DEF["tools"]})
+    _wj(UD / "leo.json", v)
+    account.push_async("settings", "leo", v)
+    return v
+
+
+def leo_prompt(tasks):
+    v = leo()
+    t = v["tools"]
+    duty = "\n".join(f"  - {x.get('title') or x.get('prompt', '')[:40]} ({x.get('every')} {x.get('time') or str(x.get('minutes', '')) + '분마다'})"
+                     for x in tasks) or "  (아직 없음)"
+    return (f"# 너는 사용자의 상시 개인 에이전트 '{v['name']}'이다\n"
+            f"- NEO 안에서 항상 켜져 있으면서 사용자를 위해 일한다. 맡은 할 일은 정해진 시각에 스스로 처리하고 이 대화에 보고한다.\n"
+            f"- 사용자가 반복하거나 나중에 할 일을 맡기면, 답 끝에 다음 형식의 코드 블록을 넣어 등록을 제안한다 (사용자가 버튼으로 확정한다):\n"
+            '```leo-task\n{"title":"짧은 이름","prompt":"그때 할 일을 구체적으로","every":"daily|weekly|interval","time":"09:00","days":[0,1,2,3,4],"minutes":60}\n```\n'
+            f"  (days는 월=0 … 일=6, interval이면 minutes만)\n"
+            f"- 쓸 수 있는 도구: 브라우저 {'켬' if t.get('browser') else '끔'} · 컴퓨터 사용 {'켬' if t.get('computer') else '끔'} · GitHub {'켬' if t.get('github') else '끔'}. "
+            f"꺼진 도구가 필요하면 '레오 설정에서 켜 주세요'라고 알린다.\n"
+            f"- 결제·송금·메시지 전송·게시·계정 설정 변경은 하지 않고, 필요하면 사용자에게 넘긴다.\n"
+            f"- 지금 맡은 할 일:\n{duty}"
+            + (f"\n- 사용자가 레오에게 바라는 점: {v['about']}" if v.get("about") else ""))

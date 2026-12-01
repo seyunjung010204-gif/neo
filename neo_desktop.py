@@ -159,19 +159,39 @@ def main():
         code = code_dir(env["NEO_DATA"])
         proc = subprocess.Popen([str(py), str(code / "server.py")], cwd=str(code), env=env,
                                 stdout=log, stderr=log, creationflags=flags)
-        for _ in range(80):
+
+    def wait_server():
+        for _ in range(120):
             if alive():
-                break
+                return True
             time.sleep(0.25)
+        return alive()
     try:
         import webview
         dark = windows_dark()
-        win = webview.create_window("NEO", URL, width=1280, height=840, min_size=(760, 560), maximized=True,
+        sp = Path(__file__).with_name("splash.html")
+        html = sp.read_text(encoding="utf-8") if sp.exists() and not alive() else None
+        win = webview.create_window("NEO", None if html else URL, html=html, width=1280, height=840, min_size=(760, 560), maximized=True,
                                     background_color="#1C1C1E" if dark else "#FFFFFF")
         if sys.platform.startswith("win"):
             win.events.shown += lambda: style_titlebar(dark)
-        webview.start()
+
+        def boot():               # 시작 화면(진행률)을 먼저 보여 주고, 서버가 뜨면 NEO 화면으로
+            if not html:
+                return
+            try:
+                win.evaluate_js("P(18,'NEO 서버 시작 중')")
+            except Exception:
+                pass
+            wait_server()
+            try:
+                win.evaluate_js("P(30,'화면 여는 중')")
+            except Exception:
+                pass
+            win.load_url(URL + "?b=30")
+        webview.start(boot)
     except ImportError:
+        wait_server()
         import webbrowser
         webbrowser.open(URL)
         try:

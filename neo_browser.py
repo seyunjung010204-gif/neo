@@ -15,6 +15,26 @@ DATA = Path(sys.argv[1]) if len(sys.argv) > 1 else Path.home() / ".neo"
 PROFILE = DATA / "browser_profile"
 WORK = Path.cwd()
 
+def prefs():
+    try:
+        return json.loads((DATA / "settings.json").read_text(encoding="utf-8"))
+    except Exception:
+        return {}
+
+
+def site_ok(url):
+    """설정 → 브라우저·사이트 권한: 기본값(허용/차단)과 사이트별 규칙으로 이 주소를 열어도 되는지."""
+    if not re.match(r"^https?://", url or "", re.I):
+        return True
+    host = (urllib.parse.urlparse(url).hostname or "").lower()
+    st = prefs()
+    rules = {str(k).lower().lstrip("*.").strip(): v for k, v in (st.get("site_rules") or {}).items()}
+    for d in sorted(rules, key=len, reverse=True):
+        if host == d or host.endswith("." + d):
+            return rules[d] != "block"
+    return st.get("site_default", "allow") != "block"
+
+
 # ------------------------------------------------------------------ 브라우저 찾기 · 띄우기
 def find_browser():
     c = []
@@ -29,6 +49,9 @@ def find_browser():
                   os.path.join(base, r"BraveSoftware\Brave-Browser\Application\brave.exe")]
     else:
         c += [shutil.which(n) or "" for n in ("google-chrome", "chromium", "chromium-browser", "microsoft-edge", "brave-browser")]
+    want = {"chrome": "chrome", "edge": "edge", "brave": "brave"}.get(prefs().get("browser_pref", ""), "")
+    if want:
+        c.sort(key=lambda p: 0 if want in p.lower() else 1)
     return next((p for p in c if p and os.path.exists(p)), None)
 
 
@@ -215,6 +238,9 @@ BLOCK = re.compile(r"^(file|chrome|edge|brave|about|javascript|data|view-source)
 
 def snapshot(short=False):
     s = tab().js(SNAPSHOT_JS) or {}
+    if not site_ok(s.get("url", "")):
+        tab().call("Page.navigate", {"url": "about:blank"})
+        raise RuntimeError("사용자가 설정에서 막아 둔 사이트로 이동해서 닫았어요 (설정 → 브라우저 · 사이트 권한)")
     out = f"제목: {s.get('title', '')}\n주소: {s.get('url', '')}\n\n[누를 수 있는 것·입력칸 — 번호(ref)로 조작]\n" + "\n".join(s.get("items") or ["(없음)"])
     if not short:
         out += "\n\n[페이지 글]\n" + (s.get("text") or "")
@@ -242,6 +268,8 @@ def do(name, a):
             raise RuntimeError("이 주소는 열 수 없어요 (웹 주소나 작업 폴더의 파일만 가능)")
         elif not re.match(r"^https?://", url, re.I):
             url = "https://" + url
+        if not site_ok(url):
+            raise RuntimeError("사용자가 설정에서 이 사이트를 막아 두었어요 (설정 → 브라우저 · 사이트 권한)")
         t.call("Page.navigate", {"url": url})
         t.wait_ready()
         return snapshot()

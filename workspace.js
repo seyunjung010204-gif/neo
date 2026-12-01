@@ -49,13 +49,19 @@ window.wsEvent=(C,j)=>{ const L=WS.live[C.id]||(WS.live[C.id]={});
 /* ---------- 왼쪽 메뉴 ---------- */
 const side=$('.side');
 side.querySelector('.searchbox').classList.add('ws-hide');
+const XI={leo:'<svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="12" cy="12" r="4"/><circle cx="12" cy="12" r="8.5" stroke-dasharray="2.5 3"/></svg>',
+  image:'<svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="9" cy="10" r="1.8"/><path d="M21 16l-5-5-9 9"/></svg>',
+  study:'<svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M2 9l10-5 10 5-10 5z"/><path d="M6 11v5c3 2.5 9 2.5 12 0v-5M22 9v6"/></svg>'};
 const nav=document.createElement('nav'); nav.className='wsnav';
-nav.innerHTML=[['new','i-new','새로 만들기'],['search','i-search','검색'],['projects','i-proj','프로젝트'],['artifacts','i-art','아티팩트'],
+nav.innerHTML=[['new','i-new','새로 만들기'],['leo','','레오'],['search','i-search','검색'],['image','','이미지'],['study','','학습'],['projects','i-proj','프로젝트'],['artifacts','i-art','아티팩트'],
   ['sched','i-clock','예약됨'],['plugins','i-plug','플러그인'],['cloud','i-cloud','클라우드']]
-  .map(([k,i,t])=>`<button data-nav="${k}"><svg class="i"><use href="#${i}"/></svg><span>${t}</span>${k==='cloud'?'<em id="wsCloudDot"></em>':''}</button>`).join('');
+  .map(([k,i,t])=>`<button data-nav="${k}">${i?`<svg class="i"><use href="#${i}"/></svg>`:XI[k]}<span>${t}</span>${k==='cloud'?'<em id="wsCloudDot"></em>':''}${k==='leo'?'<em id="leoDot"></em>':''}</button>`).join('');
 side.querySelector('.searchbox').before(nav);
 nav.onclick=e=>{ const b=e.target.closest('button'); if(!b) return; const k=b.dataset.nav;
   if(k==='new'){ newChat(); }
+  if(k==='leo') openLeo();
+  if(k==='image') openImages();
+  if(k==='study'){ newChat(); window.NEO_NEXT={study:true}; render(); setTimeout(()=>{ const ta=document.querySelector('.composer textarea'); if(ta){ ta.placeholder='무엇을 공부할까요? 예: 회귀분석 개념, 이번 주 과제 범위'; ta.focus(); } },50); }
   if(k==='search'){ const sb=side.querySelector('.searchbox'); sb.classList.toggle('ws-hide'); if(!sb.classList.contains('ws-hide')) $('#search').focus(); else { $('#search').value=''; renderConvs(); } }
   if(k==='projects') openProjects();
   if(k==='artifacts') openArtifacts();
@@ -83,14 +89,23 @@ function rowConv(c){ const d=document.createElement('div'); const run=RUNS[c.id]
   else if(git) sub=`${esc(c.git.repo)}${c.git.branch?' · '+esc(c.git.branch):''}`;
   else if(c.folder) sub=esc(prettyPath(c.folder).replace(/\/$/,'').split('/').slice(-2).join('/'));
   else sub=esc(shortDate(c.updated)+'  '+(c.preview||''));
-  d.innerHTML=`<div class="ct"></div><div class="cs">${sub}</div><span class="wsbadges">${badges}</span><button class="x" title="삭제">✕</button><button class="wsdots" title="더 보기">⋯</button>`;
-  d.querySelector('.ct').textContent=c.title||'새 기록';
+  d.innerHTML=`<div class="ct"></div><span class="wsbadges">${badges}</span><button class="x" title="삭제">✕</button><button class="wsdots" title="더 보기">⋯</button>`;
+  const ct=d.querySelector('.ct'); ct.textContent=c.title||'새 기록';
+  d.title=(c.title||'새 기록')+'\n'+sub.replace(/<[^>]+>/g,'').replace(/&amp;/g,'&').replace(/&lt;/g,'<').replace(/&gt;/g,'>')+'\n(더블클릭해서 이름 바꾸기)';
+  ct.ondblclick=e=>{ e.stopPropagation(); clearTimeout(d._t); inlineRename(ct,c); };
   d.querySelector('.x').onclick=async e=>{ e.stopPropagation(); if(!confirm('이 기록을 삭제할까요?')) return;
     await api('/api/conversations/'+c.id,{method:'DELETE'}); if(conv&&conv.id===c.id) newChat(); loadConvs(); };
-  d.onclick=e=>{ if(e.target.closest('.wsdots,.x')) return; openConv(c.id); };
+  d.onclick=e=>{ if(e.target.closest('.wsdots,.x')||ct.isContentEditable) return; if(e.detail>1) return; clearTimeout(d._t); d._t=setTimeout(()=>openConv(c.id),200); };
   d.oncontextmenu=e=>{ e.preventDefault(); convMenu(c,d.querySelector('.wsdots')); };
   d.querySelector('.wsdots').onclick=e=>{ e.stopPropagation(); convMenu(c,e.currentTarget); };
   return d; }
+
+function inlineRename(ct,c){ const old=c.title||''; ct.contentEditable='true'; ct.focus(); const r=document.createRange(); r.selectNodeContents(ct); const sl=getSelection(); sl.removeAllRanges(); sl.addRange(r);
+  let done=false; const fin=async ok=>{ if(done) return; done=true; ct.removeAttribute('contenteditable'); const v=ct.textContent.trim();
+    if(ok&&v&&v!==old){ await setMeta(c.id,{title:v.slice(0,80)}); toast('이름을 바꿨어요'); } else ct.textContent=old; };
+  ct.onkeydown=e=>{ if(e.key==='Enter'&&!e.isComposing){ e.preventDefault(); fin(true); } if(e.key==='Escape'){ e.preventDefault(); fin(false); } e.stopPropagation(); };
+  ct.onblur=()=>fin(true); }
+window.wsInlineRename=inlineRename;
 
 function rowProj(p,list){ const d=document.createElement('div'); d.className='conv wsrow wsproj'+(WS.proj===p.id?' active':'');
   const keys=[...new Set(list.filter(c=>c.project===p.id).flatMap(aiKeys))];
@@ -111,7 +126,7 @@ function leaveProj(){ WS.proj=''; store.set('ws_proj',''); renderConvs(); render
 window.renderConvs=function(){
   const q=$('#search').value.trim().toLowerCase(), el=$('#convs'); el.innerHTML='';
   if(q) side.querySelector('.searchbox').classList.remove('ws-hide');
-  let list=convList.filter(c=>(c.kind||'chat')===kind);
+  let list=convList.filter(c=>(c.kind||'chat')===kind&&c.id!=='leo');
   if(q) list=list.filter(c=>(c.title+' '+(c.preview||'')+' '+(c.folder||'')).toLowerCase().includes(q));
   const arch=list.filter(c=>c.archived); list=list.filter(c=>!c.archived);
   const sorter=WS.sort==='name'?(a,b)=>(a.title||'').localeCompare(b.title||'','ko'):(a,b)=>b.updated-a.updated;
@@ -358,9 +373,10 @@ const _drawFolder=drawFolder; window.drawFolder=function(){ _drawFolder(); if(!c
 /* ---------- 오른쪽 정보 패널 ---------- */
 const info=document.createElement('aside'); info.className='wsinfo'; info.id='wsInfo'; $('#app').appendChild(info);
 const ib=document.createElement('button'); ib.className='chipbtn'; ib.id='infoBtn'; ib.title='정보 패널 — 환경·컨텍스트·계정 사용량·결과물';
-ib.innerHTML='<svg class="i"><use href="#i-panel"/></svg><span class="lbl">정보</span>'; $('#termBtn').after(ib);
+ib.innerHTML='<svg class="i"><use href="#i-panel"/></svg>'; ib.title='환경 패널 켜기·끄기 — 환경·컨텍스트·계정 사용량·결과물'; $('#termBtn').after(ib);
 ib.onclick=()=>{ WS.info=!WS.info; store.set('ws_info',WS.info?'1':'0'); infoLayout(); };
 window.infoLayout=function(){ const show=WS.info&&!PORDER.length&&innerWidth>=1080; $('#app').classList.toggle('wsinfo-on',show); ib.classList.toggle('on',WS.info&&!PORDER.length); if(show) drawInfo(); };
+new MutationObserver(()=>{ if(!info.querySelector('.wsinfo-x')&&info.firstChild){ const x=document.createElement('button'); x.className='wsinfo-x'; x.title='환경 패널 닫기 (위쪽 아이콘으로 다시 켜기)'; x.innerHTML='✕'; x.onclick=()=>{ WS.info=false; store.set('ws_info','0'); infoLayout(); }; info.prepend(x); } }).observe(info,{childList:true});
 addEventListener('resize',()=>{ clearTimeout(WS._rz); WS._rz=setTimeout(infoLayout,150); });
 
 function bar(pct,cls){ pct=Math.max(0,Math.min(100,pct||0)); const c=pct>=90?'var(--red)':pct>=70?'var(--orange)':'var(--accent)';
@@ -495,3 +511,49 @@ const _render=render; window.render=function(){ _render(); drawInfo(); if(WS.pro
 const _sm=setModel; window.setModel=function(m,q){ _sm(m,q); drawInfo(); };
 const _open=openConv; window.openConv=async function(id){ await _open(id); const c=convList.find(x=>x.id===id); if(c&&c.project&&WS.proj&&WS.proj!==c.project){ WS.proj=c.project; store.set('ws_proj',c.project); renderConvs(); } };
 })();
+
+/* ---------- 레오 · 이미지 · 학습 ---------- */
+(function(){
+const jget=async u=>{ try{ return await (await api(u)).json(); }catch(e){ return null; } };
+const jp=async(u,b)=>{ try{ return await (await api(u,{method:'POST',body:JSON.stringify(b||{})})).json(); }catch(e){ return {error:String(e)}; } };
+let LEO=null;
+async function leoInfo(seen){ try{ LEO=await jget('/api/leo'+(seen?'?seen=1':'')); }catch(e){} const d=document.getElementById('leoDot'); if(d) d.className=LEO&&LEO.unread?'wsdot':''; return LEO; }
+window.openLeo=async function(){ await leoInfo(true); await openConv('leo'); };
+setInterval(async()=>{ const was=LEO&&LEO.unread; await leoInfo(); if(LEO&&LEO.unread&&!was&&!(conv&&conv.id==='leo')) toast((LEO.emoji||'🦁')+' '+(LEO.name||'레오')+'가 할 일을 마치고 보고했어요'); },60000);
+leoInfo();
+function leoEdit(){ const v=LEO||{}; const t=v.tools||{};
+  const b=document.createElement('div'); b.className='pmini'; b.innerHTML=`<div class="pmini-p"><h3>${esc(v.name||'레오')} 설정</h3>
+   <p class="psub">항상 켜져 있는 개인 에이전트예요. 맡긴 할 일을 정해진 시각에 처리해 이 대화에 보고해요 (NEO가 켜져 있을 때).</p>
+   <label class="pl">이름</label><input id="lN" value="${esc(v.name||'레오')}">
+   <label class="pl">모습</label><div style="display:flex;gap:8px;align-items:center"><input id="lE" value="${esc(v.emoji||'🦁')}" style="width:70px"><input id="lC" type="color" value="${esc(v.color||'#8B5CF6')}" style="width:60px;height:34px;padding:2px"></div>
+   <label class="pl">연결한 도구</label>
+   <div class="opt"><span>브라우저</span><input type="checkbox" class="sw" id="lB" ${t.browser?'checked':''}></div>
+   <div class="opt"><span>컴퓨터 사용<br><small class="psub">설정 → 컴퓨터 사용도 켜져 있어야 해요</small></span><input type="checkbox" class="sw" id="lM" ${t.computer?'checked':''}></div>
+   <div class="opt"><span>GitHub</span><input type="checkbox" class="sw" id="lG" ${t.github?'checked':''}></div>
+   <label class="pl">레오에게 바라는 점</label><textarea id="lA" rows="3" placeholder="예: 아침엔 짧게, 수업·과제 일정 위주로 챙겨 줘">${esc(v.about||'')}</textarea>
+   <div class="prow"><button class="pbtn" data-x>취소</button><button class="pbtn pri" id="lS">저장</button></div></div>`;
+  document.body.appendChild(b); b.onclick=e=>{ if(e.target===b) b.remove(); }; b.querySelector('[data-x]').onclick=()=>b.remove();
+  b.querySelector('#lS').onclick=async()=>{ const q=s=>b.querySelector(s); LEO=Object.assign(LEO||{},await jp('/api/leo',{name:q('#lN').value.trim()||'레오',emoji:q('#lE').value.trim()||'🦁',color:q('#lC').value,about:q('#lA').value,
+    tools:{browser:q('#lB').checked,computer:q('#lM').checked,github:q('#lG').checked}})); b.remove(); toast('저장했어요'); const o=document.querySelector('.leohd'); if(o) o.remove(); deco(); }; }
+function deco(){ const v=document.getElementById('view'); if(!v) return;
+  if(conv&&conv.id==='leo'&&LEO&&!v.querySelector('.leohd')){ const h=document.createElement('div'); h.className='leohd'; h.style.setProperty('--lc',LEO.color||'#8B5CF6');
+    const ts=LEO.tasks||[]; h.innerHTML=`<div class="leoav">${esc(LEO.emoji||'🦁')}</div><div class="lm"><b>${esc(LEO.name||'레오')}</b><span>항상 켜져 있는 개인 에이전트 · 할 일을 맡기면 정해진 시각에 처리하고 여기서 보고해요</span>
+      <div class="leotasks">${ts.length?ts.map(x=>`<i>⏰ ${esc(x.title||x.prompt.slice(0,20))}</i>`).join(''):'<i>맡긴 할 일 없음 · “매일 아침 9시에 오늘 일정 정리해 줘”처럼 말해 보세요</i>'}</div></div><button class="pbtn">설정</button>`;
+    h.querySelector('button').onclick=leoEdit; (v.querySelector('.home')||v).prepend(h); }
+  const st=(conv&&conv.study)||(!conv&&window.NEO_NEXT&&NEO_NEXT.study);
+  if(st&&!v.querySelector('.wsstudy')){ const p=document.createElement('div'); p.style.textAlign='center'; p.innerHTML='<span class="wsstudy">🎓 학습 모드 · 단계별로 이끌고 확인 문제·플래시카드를 줘요'+(conv?'':' <button>끄기</button>')+'</span>';
+    const b=p.querySelector('button'); if(b) b.onclick=()=>{ window.NEO_NEXT=null; render(); }; (v.querySelector('.home')||v).prepend(p); } }
+let DQ=0; new MutationObserver(()=>{ if(DQ) return; DQ=setTimeout(()=>{ DQ=0; deco(); },30); }).observe(document.getElementById('view'),{childList:true,subtree:true});
+const _r=window.render; window.render=function(){ _r.apply(this,arguments); deco(); };
+
+window.openImages=async function(){ const a=await jget('/api/artifacts')||[]; const imgs=(Array.isArray(a)?a:(a.items||[])).filter(f=>/\.(png|jpe?g|webp|gif)$/i.test(f.name||f.path||'')).slice(0,120);
+  const b=document.createElement('div'); b.className='pmini'; b.innerHTML=`<div class="pmini-p" style="width:min(760px,94vw)"><h3>이미지</h3><p class="psub">만들고 싶은 이미지를 적으면 이미지 생성이 되는 AI(GPT·Gemini)가 그려요.</p>
+   <div style="display:flex;gap:8px;margin-top:10px"><input id="imP" placeholder="예: 비 오는 서울 밤거리, 수채화 느낌" style="flex:1"><button class="pbtn pri" id="imGo">만들기</button></div>
+   <div class="sgrp" style="margin-top:16px">만든 이미지 ${imgs.length?imgs.length+'개':''}</div>
+   <div class="imgg">${imgs.length?imgs.map(f=>`<button data-u="${esc(f.url||'')}" title="${esc(f.name||'')}"><img loading="lazy" src="${esc(f.url||'')}"></button>`).join(''):'<p class="psub">아직 만든 이미지가 없어요.</p>'}</div></div>`;
+  document.body.appendChild(b); b.onclick=e=>{ if(e.target===b) b.remove(); };
+  b.querySelectorAll('.imgg button').forEach(x=>x.onclick=()=>{ const f=imgs.find(i=>i.url===x.dataset.u); b.remove(); window.NEO_openArtifact?NEO_openArtifact(f):window.open(x.dataset.u); });
+  const go=()=>{ const v=b.querySelector('#imP').value.trim(); if(!v) return; b.remove(); newChat(); const ta=document.querySelector('.composer textarea'); ta.value='이미지를 만들어 줘: '+v; ta.dispatchEvent(new Event('input')); submit(); };
+  b.querySelector('#imGo').onclick=go; b.querySelector('#imP').onkeydown=e=>{ if(e.key==='Enter'&&!e.isComposing) go(); }; setTimeout(()=>b.querySelector('#imP').focus(),50); };
+})();
+window.NEO_LOAD&&NEO_LOAD('ws');

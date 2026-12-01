@@ -805,21 +805,48 @@ DENY_BASH = "Bash(rm:*),Bash(sudo:*),Bash(git push:*),Bash(git reset:*),Bash(kil
 
 def browser_on():
     """설정 '에이전트 브라우저'가 켜져 있으면 Claude·GPT 둘 다 NEO 브라우저 도구를 쓴다."""
-    return bool(settings().get("agent_browser"))
+    return bool(settings().get("agent_browser") or ((OV.get() or {}).get("tools") or {}).get("browser"))
 
 
 def browser_server():
     return {"command": sys.executable, "args": [str(Path(__file__).resolve().parent / "neo_browser.py"), str(osutil.DATA)]}
 
 
-def mcp_servers(work):
-    """이번 실행에서 AI에게 줄 NEO 도구들: 브라우저(설정에서 켠 경우), DB(이 폴더가 DB에 연결된 경우)."""
+NEED_BROWSER = re.compile(r"브라우저|사이트|웹\s?페이지|홈페이지|로그인|클릭|열어|접속|들어가|페이지|검색해|https?://|www\.|\.com|\.kr", re.I)
+NEED_COMPUTER = re.compile(r"화면|앱|프로그램|클릭|마우스|키보드|창|열어|실행|컴퓨터|맥|윈도우|finder|파인더|설정", re.I)
+
+
+def mcp_servers(work, prompt=""):
+    """이번 실행에서 AI에게 줄 NEO 도구들: 브라우저·컴퓨터 사용(설정에서 켠 경우), DB(이 폴더가 DB에 연결된 경우).
+    설정 → 고급 → '새 채팅의 커넥터'가 '필요할 때만'이면, 요청에 필요해 보일 때만 붙인다."""
     out = {}
-    if browser_on():
+    st = settings()
+    need = st.get("conn_mode", "need") != "always"
+    tail = (prompt or "")[-4000:]
+    if browser_on() and (not need or not prompt or NEED_BROWSER.search(tail)):
         out["neo_browser"] = browser_server()
+    lt = (OV.get() or {}).get("tools") or {}
+    if st.get("cu_on") and lt.get("computer", True) and (not need or not prompt or NEED_COMPUTER.search(tail)):
+        out["neo_computer"] = {"command": sys.executable, "args": [str(Path(__file__).resolve().parent / "neo_computer.py"), str(osutil.DATA)]}
     if work and (Path(work) / ".neo" / "db.json").exists():
         out["neo_db"] = {"command": sys.executable, "args": [str(Path(__file__).resolve().parent / "neo_db.py"), str(osutil.DATA)]}
     return out
+
+
+def site_rules_claude():
+    """설정 → 브라우저·사이트 권한을 Claude의 WebFetch 권한 규칙으로, '파일 생성 중 인터넷 사용'을 설치 명령 차단으로 바꾼다."""
+    st = settings()
+    rules = {str(k).lower().lstrip("*.").strip(): v for k, v in (st.get("site_rules") or {}).items() if str(k).strip()}
+    allow = [d for d, v in rules.items() if v != "block"]
+    block = [d for d, v in rules.items() if v == "block"]
+    if st.get("site_default", "allow") == "block":
+        fetch = "".join(f"WebFetch(domain:{d})," for d in allow)
+    else:
+        fetch = "WebFetch,"
+    deny = "".join(f",WebFetch(domain:{d})" for d in block)
+    if st.get("feat_files_net") is False:
+        deny += ",Bash(pip:*),Bash(pip3:*),Bash(npm install:*),Bash(npx:*),Bash(curl:*),Bash(wget:*),Bash(brew:*),Bash(git clone:*)"
+    return fetch, deny
 
 
 LINER_TOOLS = ["search_papers", "search_paper_sections", "fetch_paper", "get_paper_citations"]   # 읽기 전용만
@@ -838,12 +865,13 @@ def liner_on(who):
 
 def _cmd(who, prompt, work, edit, images, outfile):
     if who == "claude":
-        tools = "WebSearch,WebFetch,Read,Glob,Grep,Skill" + (",Edit,Write,Bash,NotebookEdit" if edit else "")
+        fetch, deny = site_rules_claude()
+        tools = "WebSearch," + fetch + "Read,Glob,Grep,Skill" + (",Edit,Write,Bash,NotebookEdit" if edit else "")
         c = [*providers.launch(BIN["claude"]), "-p", prompt, "--output-format", "stream-json", "--verbose", "--include-partial-messages",
              "--model", model_of("claude"), "--effort", effort_of("claude", edit),
-             "--allowedTools", tools, "--disallowedTools", DENY_BASH,
+             "--allowedTools", tools, "--disallowedTools", DENY_BASH + deny,
              "--permission-mode", "acceptEdits" if edit else "default"]
-        ms = mcp_servers(work)          # NEO 브라우저·DB 도구 (GPT와 같은 도구)
+        ms = mcp_servers(work, prompt)          # NEO 브라우저·DB 도구 (GPT와 같은 도구)
         if liner_on("claude"):
             c[c.index("--allowedTools") + 1] += "".join(f",mcp__liner__{t}" for t in LINER_TOOLS)
         if ms:
@@ -854,7 +882,7 @@ def _cmd(who, prompt, work, edit, images, outfile):
         c = [*providers.launch(BIN["codex"]), "exec", "--skip-git-repo-check", "--json", "-C", str(work), "-c", 'web_search="live"',
              "-m", model_of("codex"), "-c", 'model_reasoning_effort="%s"' % effort_of("codex", edit),
              "-s", "workspace-write" if edit else "read-only", "-o", outfile]
-        for n, b in mcp_servers(work).items():
+        for n, b in mcp_servers(work, prompt).items():
             c += ["-c", f"mcp_servers.{n}.command=" + json.dumps(b["command"]),
                   "-c", f"mcp_servers.{n}.args=" + json.dumps(b["args"]),
                   "-c", f"mcp_servers.{n}.startup_timeout_sec=30",
@@ -1093,7 +1121,7 @@ def browser_step(tool, a):
 
 
 def _claude_step(name, a):
-    if str(name).startswith(("mcp__neo_browser__", "mcp__neo_db__")):
+    if str(name).startswith(("mcp__neo_browser__", "mcp__neo_db__", "mcp__neo_computer__")):
         return browser_step(name, a)
     f = Path(a.get("file_path") or a.get("path") or "").name
     return {"WebSearch": f"웹 검색 · {a.get('query', '')[:60]}", "WebFetch": f"웹 페이지 읽기 · {a.get('url', '')[:60]}",
