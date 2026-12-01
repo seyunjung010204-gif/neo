@@ -1350,10 +1350,62 @@ def worth_checking(answer):
     return len(a) > 350 or bool(re.search(r"\d{2,}|https?://|\d+[%년월일원명개]", a))
 
 
+def exhausted(who):
+    """사용량 한도가 다 됐는지. (True, 복구 예정 시각 또는 None)"""
+    if cloud.cooling(who):
+        return True, cloud.COOL.get(who)
+    try:
+        lim = limits.all_limits().get(who) or {}
+    except Exception:
+        return False, None
+    now = time.time()
+    rows = [r for r in (lim.get("rows") or []) if not r.get("reset") or r["reset"] > now]
+    if who == "gemini":            # Gemini는 모델별 한도라 전부 다 써야 막힌 것
+        if rows and all((r.get("used") or 0) >= 99.5 for r in rows):
+            return True, min((r["reset"] for r in rows if r.get("reset")), default=None)
+        return False, None
+    for r in rows:                 # 모델 하나만의 주간 한도(Opus 등)는 제외하고 전체 한도만 본다
+        nm = r.get("name") or ""
+        if "(" in nm and "모든 모델" not in nm:
+            continue
+        if (r.get("used") or 0) >= 99.5:
+            return True, r.get("reset")
+    return False, None
+
+
+def main_state():
+    """메인·서브메인 AI 설정과 지금 실제로 메인을 맡은 AI."""
+    ld = cloud.settings().get("lead") or {}
+    main, sub = ld.get("all") or "auto", ld.get("sub") or ""
+    out = {"main": main, "sub": sub, "active": main, "swapped": False, "back_at": None}
+    if main == "auto" or not sub or sub == main:
+        return out
+    ch = set(providers.chosen())
+    ex, back = exhausted(main) if main in ch else (False, None)
+    if ex and sub in ch and providers.status(sub, quick=True).get("ready") and not exhausted(sub)[0]:
+        out.update(active=sub, swapped=True, back_at=back)
+    return out
+
+
+def swap_badge(lead):
+    ms = main_state()
+    if not ms["swapped"] or lead != ms["active"]:
+        return ""
+    back = time.strftime("%H:%M", time.localtime(ms["back_at"])) if ms.get("back_at") else ""
+    return (f"메인 AI {cloud.NAMES[ms['main']]}의 사용량 한도가 다 돼서 서브메인 {cloud.NAMES[ms['sub']]}가 메인을 맡아요"
+            + (f" · {back}쯤 한도가 풀리면 {cloud.NAMES[ms['main']]}로 돌아가요" if back else " · 한도가 풀리면 자동으로 돌아가요"))
+
+
 def pick_lead(members, task):
-    """실행(메인) 담당: 설정에서 고른 AI → 없으면 요금제가 높은 AI, 같으면 작업별 기본 순서. 파일 작업은 파일을 다룰 수 있는 AI만."""
+    """실행(메인) 담당: 설정에서 고른 AI → 없으면 요금제가 높은 AI, 같으면 작업별 기본 순서. 파일 작업은 파일을 다룰 수 있는 AI만.
+    메인 AI의 한도가 다 되면 서브메인 AI가 대신 맡고, 한도가 풀리면 다시 메인으로 돌아온다."""
     pool = [m for m in members if task == "chat" or cloud.can_edit(m)] or members
-    want = ((cloud.settings().get("lead") or {}).get(task) or (cloud.settings().get("lead") or {}).get("all") or "auto")
+    ld = cloud.settings().get("lead") or {}
+    want = ld.get(task) or ld.get("all") or "auto"
+    sub = ld.get("sub")
+    if want != "auto" and sub and sub != want and (want not in pool or exhausted(want)[0]):
+        if sub in pool and not exhausted(sub)[0]:
+            return sub
     if want in pool:
         return want
     pref = TASK_PREF.get(task, TASK_PREF["chat"])
@@ -1477,6 +1529,9 @@ class CloudRun:
         """prefer 순서로 시도하고, 막히면(한도·로그인·시간 초과·빈 응답) 다음 AI로 넘긴다. (who, out, ok)"""
         excl = set(kw.pop("exclude", []) or [])
         av = cloud.available()
+        sub = (cloud.settings().get("lead") or {}).get("sub")
+        if sub in providers.AI and sub not in prefer:
+            prefer = prefer + [sub]          # 메인이 막히면 서브메인 AI가 먼저 이어받는다
         order = [w for w in prefer + [x for x in providers.ORDER if x not in prefer]
                  if av.get(w) and w not in excl]
         for i, who in enumerate(order):
@@ -1688,6 +1743,8 @@ class CloudRun:
             if eco_on():
                 # Eco: 조사 1명 → 메인이 답 → 검증 1명 (모두가 같은 답을 따로 쓰지 않는다)
                 lead_c = pick_lead(members, "chat")
+                if swap_badge(lead_c):
+                    self.emit({"badge": swap_badge(lead_c)})
                 rest = [m for m in members if m != lead_c]
                 self.emit({"badge": f"Nexus Eco · 역할 분담 — 답변 {cloud.NAMES[lead_c]}" + (" · 조사·검증 " + ", ".join(cloud.NAMES[m] for m in rest) if rest else "")})
                 notes = ""
@@ -1736,6 +1793,8 @@ class CloudRun:
         #  문서·논문: 분담 자료 조사(전원 병렬, 출처 포함) → 실행 담당 제작 → 전원 검토(파일·슬라이드 확인) → 수정 (최대 2회)
         lead = self.d.get("lead") if self.d.get("lead") in members and (task == "chat" or cloud.can_edit(self.d.get("lead"))) \
             else pick_lead(members, task)
+        if not self.d.get("lead") and swap_badge(lead):
+            self.emit({"badge": swap_badge(lead)})
         others = [m for m in members if m != lead]
         if exam and task in ("code", "task"):
             others = []          # 시험 중 코드 단계는 속도 우선: 한 AI가 바로 실행
@@ -1923,7 +1982,7 @@ class H(BaseHTTPRequestHandler):
                 "status": stats,
                 "models": {w: [{"id": m, "name": n, "levels": lv} for m, n, lv in providers.models_for(w)] for w in providers.ORDER},
                 "current": {w: {"model": cloud.model_of(w), "effort": (st.get("effort") or {}).get(w, "auto")} for w in providers.ORDER},
-                "lead": st.get("lead") or {}, "lead_auto": {t: pick_lead([w for w in providers.ORDER if cloud.available().get(w)] or ["claude"], t)
+                "lead": st.get("lead") or {}, "main_state": main_state(), "lead_auto": {t: pick_lead([w for w in providers.ORDER if cloud.available().get(w)] or ["claude"], t)
                                                            for t in ("code", "doc", "paper", "chat")},
                 "assistant_name": st.get("assistant_name") or "Neo", "agent_browser": bool(st.get("agent_browser")), "fact_check": st.get("fact_check", True) is not False, "eco": bool(st.get("eco")),
                 "os": "windows" if osutil.WIN else "mac" if osutil.MAC else "linux"})
