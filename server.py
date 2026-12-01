@@ -945,6 +945,86 @@ def ask_any(prompt, timeout=180):
     return (r.get("message") or {}).get("content", "")
 
 
+
+def ask_quick(prompt, timeout=90):
+    """짧은 부가 작업(요약·제안)용: 사고 정도를 가장 낮게 해서 빨리 끝낸다."""
+    cloud.OV.set({"models": {}, "effort": {w: "low" for w in ("claude", "codex", "gemini")}})
+    return ask_any(prompt, timeout=timeout)
+
+
+def followup(question, answer, want_recap, want_prompts):
+    """답변이 끝난 뒤: 작업 요약·다음 단계(want_recap)와 이어서 보낼 만한 질문 제안(want_prompts)."""
+    if not (want_recap or want_prompts):
+        return {}
+    keys = []
+    if want_recap:
+        keys.append('"summary": "AI가 이번에 한 일과 지금 상태를 2~3문장으로 (사용자에게 말하듯, 확인 못 한 것도 솔직히)", '
+                    '"next": ["사용자가 다음에 할 만한 일 1~2개 — 버튼에 들어갈 짧은 요청문, 각 25자 이내"]')
+    if want_prompts:
+        keys.append('"prompts": ["사용자가 이어서 보낼 만한 다음 메시지 3개 — 사용자 말투의 짧은 요청·질문, 각 40자 이내"]')
+    prompt = ("다음은 사용자의 요청과 AI의 답변이다. 아래 형식의 JSON 한 개만 출력하라. 다른 말·코드블록 금지. 한국어로.\n"
+              "{" + ", ".join(keys) + "}\n\n"
+              f"[사용자 요청]\n{question[:3000]}\n\n[AI 답변]\n{answer[:6000]}")
+    try:
+        out = ask_quick(prompt) or ""
+        m = re.search(r"\{.*\}", out, re.S)
+        j = json.loads(m.group(0)) if m else {}
+    except Exception:
+        return {}
+    res = {}
+    if want_recap and isinstance(j.get("summary"), str) and j["summary"].strip():
+        res["summary"] = j["summary"].strip()[:600]
+        res["next"] = [str(x).strip()[:60] for x in (j.get("next") or []) if str(x).strip()][:2]
+    if want_prompts:
+        res["prompts"] = [str(x).strip()[:80] for x in (j.get("prompts") or []) if str(x).strip()][:3]
+    return res
+
+
+def compact_history(messages):
+    """/compact: 지금까지의 대화를 이어가기에 충분한 요약으로 줄인다."""
+    convo = "\n\n".join(f"[{'사용자' if m.get('role') == 'user' else 'AI'}]\n{(m.get('content') or '')[:4000]}" for m in messages)[-60000:]
+    prompt = ("다음 대화를 이어서 작업할 수 있게 요약하라. 사용자의 목표, 정해진 결정, 만든 파일·경로, 남은 일, 중요한 숫자·이름을 빠짐없이 "
+              "한국어 불릿으로 정리한다. 요약만 출력한다.\n\n" + convo)
+    return (ask_quick(prompt, timeout=180) or "").strip()
+
+
+def custom_commands(folder=""):
+    """사용자가 각 AI 앱에 만들어 둔 / 명령어: Claude(~/.claude/commands, 프로젝트 .claude/commands),
+    GPT(~/.codex/prompts), Gemini(~/.gemini/commands *.toml) — NEO 어디서든 같은 이름으로 쓴다."""
+    out, seen = [], set()
+    roots = []
+    if folder and os.path.isdir(folder):
+        roots += [(Path(folder) / ".claude/commands", "프로젝트", "md"), (Path(folder) / ".gemini/commands", "프로젝트", "toml")]
+    roots += [(HOME / ".claude/commands", "Claude", "md"), (HOME / ".codex/prompts", "GPT", "md"), (HOME / ".gemini/commands", "Gemini", "toml")]
+    for root, src, ext in roots:
+        if not root.is_dir():
+            continue
+        for f in sorted(root.rglob("*." + ext))[:80]:
+            name = ":".join(f.relative_to(root).with_suffix("").parts)
+            if name in seen:
+                continue
+            try:
+                t = f.read_text(encoding="utf-8", errors="replace")
+            except OSError:
+                continue
+            desc, body = "", t
+            if ext == "md":
+                fm = re.match(r"^---\s*\n(.*?)\n---\s*\n?", t, re.S)
+                if fm:
+                    dm = re.search(r"^description:\s*(.+)$", fm.group(1), re.M)
+                    desc = dm.group(1).strip().strip('"\'') if dm else ""
+                    body = t[fm.end():]
+            else:
+                pm = re.search(r'prompt\s*=\s*("""|\'\'\')(.*?)\1', t, re.S) or re.search(r'prompt\s*=\s*"((?:[^"\\]|\\.)*)"', t)
+                body = (pm.group(2) if pm and pm.lastindex == 2 else pm.group(1) if pm else "")
+                dm = re.search(r'description\s*=\s*"((?:[^"\\]|\\.)*)"', t)
+                desc = dm.group(1) if dm else ""
+            if not body.strip():
+                continue
+            seen.add(name)
+            out.append({"name": name, "desc": desc[:120] or f"{src}에서 만든 명령", "prompt": body.strip()[:20000], "src": src})
+    return out
+
 PULLS = {}
 
 
@@ -1161,6 +1241,28 @@ DEPTHS = {
 def depth_of(d):
     v = (d or {}).get("depth") or cloud.settings().get("depth") or "thorough"
     return v if v in DEPTHS else "thorough"
+
+
+def dyn_on():
+    """동적 워크플로우: 복잡한 작업을 여러 에이전트가 나눠 동시에 실행 (사용량이 더 든다)."""
+    return bool(cloud.settings().get("dyn_flow"))
+
+
+SPLIT_PROMPT = """{ctx}
+
+너는 작업 분배 담당이다. 아래 요청을 여러 에이전트가 같은 폴더({work})에서 '동시에' 나눠 할 수 있는지 판단한다.
+- 서로 다른 파일·영역을 맡아 충돌 없이 병렬로 할 수 있는 독립된 부분이 2개 이상일 때만 나눈다 (최대 {n}개).
+- 작고 단순하거나, 한 파일에 몰려 있거나, 순서대로 해야 하는 일이면 나누지 않는다.
+JSON 한 개만 출력한다. 다른 말·코드블록 금지.
+{{"parts": [{{"title": "짧은 이름", "goal": "이 에이전트가 할 일과 완료 조건", "files": ["맡을 파일·폴더"]}}]}}
+나누지 않으면 {{"parts": []}}
+
+[이전 대화]
+{hist}
+
+[요청]
+{text}
+"""
 
 
 def fact_check_on():
@@ -1585,6 +1687,32 @@ class CloudRun:
                 p += ("\n\n[이어받기] 앞의 실행 담당이 중간에 막혔다. 작업 폴더의 현재 상태에서 이어서 끝낸다.\n"
                       "지금까지 바뀐 파일: " + (", ".join(Path(f).name for f in ch) or "없음") + ("\n진행 기록:\n" + done if done else ""))
             return p
+        if dyn_on() and self.depth != "fast" and task in ("code", "task", "doc", "paper") and not exam and not self.stop.is_set():
+            # ---- 동적 워크플로우: 독립된 부분을 여러 에이전트가 동시에 → 실행 담당이 합치고 마무리
+            editors = [w for w in members if cloud.can_edit(w)] or [lead]
+            sp, sok = self.agent(lead, "작업 나누기", SPLIT_PROMPT.format(ctx=ctx[:6000], work=self.work, n=4, hist=hist[-6000:], text=text), timeout=150)
+            parts = []
+            if sok:
+                try:
+                    parts = [x for x in json.loads(re.search(r"\{.*\}", sp, re.S).group(0)).get("parts", []) if isinstance(x, dict) and x.get("goal")][:4]
+                except Exception:
+                    parts = []
+            if len(parts) >= 2 and not self.stop.is_set():
+                self.emit({"badge": f"동적 워크플로우 · 에이전트 {len(parts)}개가 동시에 작업해요"})
+                order = [lead] + [w for w in editors if w != lead]
+                allp = "\n".join(f"{i+1}. {x.get('title','')}: {', '.join(x.get('files') or [])}" for i, x in enumerate(parts))
+                jobs = []
+                for i, x in enumerate(parts):
+                    w = order[i % len(order)]
+                    pr = EXEC_PROMPT.format(ctx=ctx, work=self.work, name=cloud.NAMES[w], hist=hist, text=text, imgs=imgs, advice=advice, guide=guide) + (
+                        f"\n\n[동적 워크플로우 — 분담 {i+1}/{len(parts)}] 여러 에이전트가 같은 폴더에서 동시에 일한다. 너는 이 부분만 맡는다:\n"
+                        f"- {x.get('title','')}: {x.get('goal','')}\n- 맡은 파일: {', '.join(x.get('files') or []) or '알아서 정하되 다른 분담과 겹치지 않게'}\n"
+                        f"[전체 분담]\n{allp}\n다른 분담의 파일은 만들거나 고치지 않는다. 끝나면 한 일·만든 파일·남은 연결 지점을 짧게 보고한다.")
+                    jobs.append(((w, f"분담 {i+1} · {x.get('title','')[:20]}", pr), {"edit": True, "timeout": 1500, "images": images}))
+                res = self.parallel(jobs, grace=600, min_jobs=99)
+                done = "\n\n".join(f"[분담 {i+1} · {x.get('title','')} — {'완료' if r[1] else '실패'}]\n{(r[0] or '')[:3000]}" for i, (x, r) in enumerate(zip(parts, res)))
+                advice += ("\n[동적 워크플로우 — 여러 에이전트가 나눠서 이미 작업했다. 너는 통합 담당이다: 결과를 합쳐 서로 맞물리게 고치고, "
+                           "실패했거나 빠진 부분은 직접 채우고, 실행·테스트로 전체가 동작하는지 확인한 뒤 최종 보고한다]\n" + done[:14000] + "\n")
         lead_used, report, ok = self.fallback([lead], "실행", exec_prompt, edit=True, timeout=1800, images=images,
                                               exclude=[w for w in providers.ORDER if not cloud.can_edit(w)])
         if ok and lead_used != lead:
@@ -1933,6 +2061,9 @@ class H(BaseHTTPRequestHandler):
                 f = next((Path(folder) / n for n in RULE_FILES if (Path(folder) / n).is_file()), Path(folder) / "NEO.md")
                 out.update(project_file=str(f), project=f.read_text(encoding="utf-8", errors="replace") if f.exists() else "")
             return self.send_json(out)
+        if p == "/api/commands":
+            q = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+            return self.send_json(custom_commands(os.path.expanduser((q.get("folder") or [""])[0])))
         if p == "/api/isdir":
             q = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query).get("p", [""])[0]
             return self.send_json({"ok": bool(q) and os.path.isdir(os.path.expanduser(q))})
@@ -2252,6 +2383,15 @@ class H(BaseHTTPRequestHandler):
                 if b["project"].strip() or f.exists():
                     f.write_text(b["project"].strip() + "\n", encoding="utf-8")
             return self.send_json({"ok": True})
+        if self.path == "/api/followup":
+            b = self.body()
+            return self.send_json(followup(b.get("question") or "", b.get("answer") or "", bool(b.get("recap")), bool(b.get("prompts"))))
+        if self.path == "/api/compact":
+            b = self.body()
+            try:
+                return self.send_json({"ok": True, "summary": compact_history(b.get("messages") or [])})
+            except Exception as e:
+                return self.send_json({"ok": False, "error": str(e)})
         if self.path == "/api/attach":
             # 대화에 붙인 파일(PDF·워드·엑셀·PPT 등): 보관해 두고 글자를 꺼내 돌려준다 → 어떤 AI든 내용을 읽을 수 있다
             b = self.body()
@@ -2494,7 +2634,7 @@ class H(BaseHTTPRequestHandler):
                         nm[k] = str(body["naver_map"][k] or "").strip()
                 st["naver_map"] = nm
                 cloud._GEO.clear()
-            st.update({k: v for k, v in body.items() if k in ("city", "models", "effort", "always_meeting", "assistant_name", "team_presets", "main_team", "depth")})
+            st.update({k: v for k, v in body.items() if k in ("city", "models", "effort", "always_meeting", "assistant_name", "team_presets", "main_team", "depth", "suggest", "recap", "dyn_flow")})
             if not st.get("city"):
                 st.pop("city", None)
             cloud.SETTINGS.write_text(json.dumps(st, ensure_ascii=False, indent=1), encoding="utf-8")

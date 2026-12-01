@@ -220,6 +220,18 @@ body.native .app.collapsed .toolbar{padding-left:84px}
 .pbtn{height:28px;padding:0 14px;border-radius:7px;font-size:13px;font-weight:500;background:var(--fill2)}
 .pbtn.pri{background:var(--accent);color:#fff}
 .opt{display:flex;align-items:center;justify-content:space-between;padding:10px 0;border-bottom:.5px solid var(--line);font-size:14px}
+.spage{display:none}.spage.on{display:block}
+.shead{display:flex;align-items:center;gap:6px;min-height:30px}.shead h3{margin:0}
+.sback{color:var(--accent);font-size:14px;padding:4px 8px 4px 0;font-weight:500}
+.snav{width:100%;text-align:left;color:var(--text);cursor:pointer;background:none;border-left:0;border-right:0;border-top:0}
+.snav:hover{background:var(--sel)}.snav-arr{font-size:20px;color:var(--sub);font-weight:400;padding:0 4px}
+.sgrp{font-size:12px;color:var(--sub);margin:16px 0 0;font-weight:600}
+.fu{margin:6px 0 4px 0}.fu-card{border:.5px solid var(--line);border-radius:12px;padding:10px 14px;background:var(--fill2);font-size:14px;line-height:1.55}
+.fu-h{font-size:12px;font-weight:600;color:var(--sub);margin-bottom:4px}.fu-acts{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px}
+.fu-acts button,.fu-chips button{font-size:13px;border-radius:16px;padding:5px 12px;border:.5px solid var(--line);color:var(--text);background:var(--card)}
+.fu-acts button:first-child{background:var(--accent);color:#fff;border-color:transparent}
+.fu-chips{display:flex;gap:6px;flex-wrap:wrap}.fu-chips button:hover,.fu-acts button:hover{filter:brightness(.96)}
+.slashmenu{max-height:320px;overflow:auto}
 .opt:last-child{border:0}
 @media (max-width:760px){.side{position:fixed;z-index:15;height:100%}.quick{grid-template-columns:1fr}.chipbtn .lbl{display:none}}
 
@@ -653,14 +665,24 @@ pre.diff .dc{color:#7a6ff0}pre.diff .dh{color:var(--text2,#888)}pre.diff .df{fon
 </template>
 
 <div class="sheet" id="setSheet"><div class="panel">
-  <h3>설정</h3>
+  <div class="shead"><button class="sback" id="setBack" hidden>‹ 설정</button><h3 id="setTitle">설정</h3></div>
+  <div class="spage on" data-pg="main">
+  <div id="acctTop"></div>
   <div class="opt"><span>NEO 버전<br><small id="verHint" style="color:var(--text2,#888);font-size:12px">확인 중…</small></span><button class="pbtn" id="updChk">업데이트 확인</button></div>
   <div class="opt"><span>화면 모드</span><div class="seg" id="themeSeg" style="margin:0"><button data-t="">자동</button><button data-t="light">라이트</button><button data-t="dark">다크</button></div></div>
-  <div class="opt"><span>예약·반복 작업<br><small style="color:var(--sub)">매일 브리핑, 주기적 확인 같은 일을 자동으로</small></span><button class="pbtn" id="schBtn">열기…</button></div>
-  <div class="opt"><span>AI 사용량<br><small style="color:var(--sub)">AI별 오늘·최근 사용 횟수, 한도 걸림</small></span><button class="pbtn" id="useBtn">보기…</button></div>
-  <div class="opt"><span>지침 · 기억<br><small style="color:var(--sub)">모든 대화·프로젝트별 지침, AI가 기억하는 내용</small></span><button class="pbtn" id="insBtn">열기…</button></div>
-  <div class="opt"><span>터미널에서 폴더 작업</span><button class="pbtn" id="ccBtn">열기…</button></div>
-  <div class="opt"><span>메모리 비우기</span><button class="pbtn" id="unloadBtn">비우기</button></div>
+  <div class="sgrp">AI 작업 방식 · Nexus·Claude·GPT·Gemini 모두 적용</div>
+  <div class="opt"><span>프롬프트 제안<br><small style="color:var(--sub)">답변이 끝나면 이어서 보낼 만한 다음 질문을 제안해요 (Tab으로 바로 채우기). 사용량이 약간 늘어요. 요약이 보일 때는 숨겨져요</small></span><input type="checkbox" id="suggestSw" class="sw"></div>
+  <div class="opt"><span>요약 및 다음 단계<br><small style="color:var(--sub)">파일·코드 작업을 마치면 한 일의 짧은 요약과 다음 단계 버튼을 보여 줘요</small></span><input type="checkbox" id="recapSw" class="sw"></div>
+  <div class="opt"><span>동적 워크플로우<br><small style="color:var(--sub)">복잡한 작업을 여러 에이전트가 나눠 동시에 실행한 뒤 합쳐요. 더 빠르지만 사용량 한도에 더 빨리 닿아요</small></span><input type="checkbox" id="dynSw" class="sw"></div>
+  <div class="sgrp">더 보기</div>
+  <button class="opt snav" data-go="team"><span>AI 팀 · 이름<br><small style="color:var(--sub)">함께 일하는 AI, 메인 담당, Eco, 사실 검증, 브라우저, 로컬 AI</small></span><b class="snav-arr">›</b></button>
+  <button class="opt snav" data-go="ai"><span>AI 모델 · 사고 정도<br><small style="color:var(--sub)">AI별 모델, 생각하는 정도, 로컬 전용 모드</small></span><b class="snav-arr">›</b></button>
+  <button class="opt snav" data-go="tools"><span>지침 · 기억 · 예약<br><small style="color:var(--sub)">지침과 기억, 예약 작업, 사용량, 터미널 폴더 작업</small></span><b class="snav-arr">›</b></button>
+  <button class="opt snav" data-go="conn"><span>위치 · 지도 · 연결<br><small style="color:var(--sub)">내 위치, 네이버 지도·TMAP, GitHub 등 연결</small></span><b class="snav-arr">›</b></button>
+  <button class="opt snav" data-go="data"><span>데이터 · 백업<br><small style="color:var(--sub)">백업, 다른 AI로 옮기기·가져오기, 메모리 비우기</small></span><b class="snav-arr">›</b></button>
+  </div>
+  <div class="spage" data-pg="team" data-title="AI 팀 · 이름"><div id="acctBox"></div></div>
+  <div class="spage" data-pg="ai" data-title="AI 모델 · 사고 정도">
   <div class="opt ai-row ai-head"><span>AI</span><em>모델</em><em>사고 정도</em></div>
   <div class="opt ai-row"><span class="ai-name">Claude</span><select id="mdl_claude" class="msel" aria-label="Claude 모델"></select><select id="eff_claude" class="msel" aria-label="Claude 사고 정도"></select></div>
   <div class="opt ai-row"><span class="ai-name">GPT</span><select id="mdl_codex" class="msel" aria-label="GPT 모델"></select><select id="eff_codex" class="msel" aria-label="GPT 사고 정도"></select></div>
@@ -668,21 +690,32 @@ pre.diff .dc{color:#7a6ff0}pre.diff .dh{color:var(--text2,#888)}pre.diff .df{fon
   <div class="opt ai-row"><span class="ai-name">Liner</span><select id="mdl_liner" class="msel" aria-label="Liner 모델"></select><select id="eff_liner" class="msel" aria-label="Liner 사고 정도"></select></div>
   <div class="opt" style="display:none"><span>쉬운 질문도 항상 Nexus 회의</span><input type="checkbox" id="alwaysMeet" class="sw"></div>
   <div class="opt"><span>인터넷이 있어도 로컬로만 쓰기</span><input type="checkbox" id="forceOff" class="sw"></div>
+  </div>
+  <div class="spage" data-pg="tools" data-title="지침 · 기억 · 예약">
+  <div class="opt"><span>지침 · 기억<br><small style="color:var(--sub)">모든 대화·프로젝트별 지침, AI가 기억하는 내용</small></span><button class="pbtn" id="insBtn">열기…</button></div>
+  <div class="opt"><span>예약·반복 작업<br><small style="color:var(--sub)">매일 브리핑, 주기적 확인 같은 일을 자동으로</small></span><button class="pbtn" id="schBtn">열기…</button></div>
+  <div class="opt"><span>AI 사용량<br><small style="color:var(--sub)">AI별 오늘·최근 사용 횟수, 한도 걸림</small></span><button class="pbtn" id="useBtn">보기…</button></div>
+  <div class="opt"><span>터미널에서 폴더 작업</span><button class="pbtn" id="ccBtn">열기…</button></div>
+  </div>
+  <div class="spage" data-pg="conn" data-title="위치 · 지도 · 연결">
+  <div class="opt"><span>내 위치<br><small style="color:var(--text2,#888);font-size:12px">비워두면 자동 · 다른 곳 기준으로 볼 때만 입력</small></span><input id="cityIn" placeholder="자동" style="width:170px;height:28px;border-radius:7px;border:.5px solid var(--line,rgba(0,0,0,.2));padding:0 8px;background:var(--fill2);color:var(--text);font-size:13px"></div>
+  <div class="opt"><span>네이버 지도·장소 검색·TMAP 대중교통<br><small id="shHint" style="color:var(--text2,#888);font-size:12px">확인 중…</small></span><span id="shDot" style="font-size:13px"></span></div>
   <div class="opt admin-only"><span>GitHub<br><small id="ghHint" style="color:var(--text2,#888);font-size:12px">확인 중…</small></span><button class="msel" id="ghCheck" style="width:auto;padding:0 10px">다시 확인</button></div>
   <div class="opt admin-only"><span>Supabase 토큰<br><small style="color:var(--text2,#888);font-size:12px">만든 앱에 인터넷 DB 연결 · supabase.com → Account → Access Tokens</small></span><input id="sbTok" type="password" placeholder="입력 안 됨" autocomplete="off" style="width:170px;height:28px;border-radius:7px;border:.5px solid var(--line,rgba(0,0,0,.2));padding:0 8px;background:var(--fill2);color:var(--text);font-size:13px"></div>
   <div class="opt admin-only"><span>Vercel 토큰<br><small style="color:var(--text2,#888);font-size:12px">웹사이트 공개용 · vercel.com → Settings → Tokens</small></span><input id="vcTok" type="password" placeholder="입력 안 됨" autocomplete="off" style="width:170px;height:28px;border-radius:7px;border:.5px solid var(--line,rgba(0,0,0,.2));padding:0 8px;background:var(--fill2);color:var(--text);font-size:13px"></div>
-  <div class="opt"><span>네이버 지도·장소 검색·TMAP 대중교통<br><small id="shHint" style="color:var(--text2,#888);font-size:12px">확인 중…</small></span><span id="shDot" style="font-size:13px"></span></div>
   <div class="opt admin-only"><span>TMAP 앱 키 (대중교통)<br><small id="tmHint" style="color:var(--text2,#888);font-size:12px">버스·지하철 길찾기 · SK Open API</small></span><input id="tmKey" type="password" placeholder="입력 안 됨" autocomplete="off" style="width:170px;height:28px;border-radius:7px;border:.5px solid var(--line,rgba(0,0,0,.2));padding:0 8px;background:var(--fill2);color:var(--text);font-size:13px"></div>
   <div class="opt admin-only"><span>TMAP 하루 한도<br><small style="color:var(--text2,#888);font-size:12px">넘으면 자동으로 멈추고 네이버 지도 버튼으로 대신해요</small></span><input id="tmDaily" type="number" min="1" max="1000" style="width:80px;height:28px;border-radius:7px;border:.5px solid var(--line,rgba(0,0,0,.2));padding:0 8px;background:var(--fill2);color:var(--text);font-size:13px"></div>
   <div class="opt admin-only"><span>네이버 검색 Client ID<br><small style="color:var(--text2,#888);font-size:12px">음식점·장소 이름 검색 · NAVER API HUB</small></span><input id="nsId" placeholder="입력 안 됨" autocomplete="off" spellcheck="false" style="width:170px;height:28px;border-radius:7px;border:.5px solid var(--line,rgba(0,0,0,.2));padding:0 8px;background:var(--fill2);color:var(--text);font-size:13px"></div>
   <div class="opt admin-only"><span>네이버 검색 Client Secret<br><small style="color:var(--text2,#888);font-size:12px">이 맥에만 저장</small></span><input id="nsSec" type="password" placeholder="입력 안 됨" autocomplete="off" style="width:170px;height:28px;border-radius:7px;border:.5px solid var(--line,rgba(0,0,0,.2));padding:0 8px;background:var(--fill2);color:var(--text);font-size:13px"></div>
   <div class="opt admin-only"><span>네이버 지도 Client ID<br><small style="color:var(--text2,#888);font-size:12px">답변 속 지도용 · 네이버 클라우드에서 발급</small></span><input id="nvId" placeholder="입력 안 됨" autocomplete="off" spellcheck="false" style="width:170px;height:28px;border-radius:7px;border:.5px solid var(--line,rgba(0,0,0,.2));padding:0 8px;background:var(--fill2);color:var(--text);font-size:13px"></div>
   <div class="opt admin-only"><span>네이버 지도 Client Secret<br><small style="color:var(--text2,#888);font-size:12px">주소로 정확한 핀 위치 찾기용 · 이 맥에만 저장</small></span><input id="nvSec" type="password" placeholder="입력 안 됨" autocomplete="off" style="width:170px;height:28px;border-radius:7px;border:.5px solid var(--line,rgba(0,0,0,.2));padding:0 8px;background:var(--fill2);color:var(--text);font-size:13px"></div>
-  <div class="opt"><span>내 위치<br><small style="color:var(--text2,#888);font-size:12px">비워두면 자동 · 다른 곳 기준으로 볼 때만 입력</small></span><input id="cityIn" placeholder="자동" style="width:170px;height:28px;border-radius:7px;border:.5px solid var(--line,rgba(0,0,0,.2));padding:0 8px;background:var(--fill2);color:var(--text);font-size:13px"></div>
-  <h3 style="margin-top:18px">데이터 이동</h3>
+  </div>
+  <div class="spage" data-pg="data" data-title="데이터 · 백업">
   <div class="opt"><span>전체 백업 (대화·메모리·스킬)</span><button class="pbtn" id="expBtn">내보내기</button></div>
   <div class="opt"><span>내 프로필을 다른 AI에 옮기기</span><span style="display:flex;gap:4px"><button class="pbtn" data-pack="claude">Claude</button><button class="pbtn" data-pack="chatgpt">ChatGPT</button><button class="pbtn" data-pack="gemini">Gemini</button></span></div>
   <div class="opt"><span>다른 AI 기록 가져오기<br><small style="color:var(--sub)">ChatGPT·Claude 내보내기 zip, Gemini Takeout, NEO 백업</small></span><button class="pbtn" id="impBtn">파일 선택…</button><input type="file" id="impFile" accept=".zip,.json" hidden></div>
+  <div class="opt"><span>메모리 비우기</span><button class="pbtn" id="unloadBtn">비우기</button></div>
+  </div>
   <div class="prow"><button class="pbtn pri" id="setClose">완료</button></div>
 </div></div>
 <div class="sheet" id="ccSheet"><div class="panel">
@@ -944,8 +977,8 @@ function makeComposer(){
   const ta=n.querySelector('textarea'), send=n.querySelector('.send'), fi=n.querySelector('input[type=file]');
   const grow=()=>{ta.style.height='auto';ta.style.height=Math.min(ta.scrollHeight,240)+'px'; refreshSend();};
   ta.addEventListener('input',grow);
-  ta.addEventListener('keydown',e=>{ if(mentionKey(e,ta)) return; if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){e.preventDefault(); sendOrStop();} });
-  ta.addEventListener('input',()=>mentionCheck(ta)); ta.addEventListener('blur',()=>setTimeout(mentionClose,150));
+  ta.addEventListener('keydown',e=>{ if(slashKey(e,ta)) return; if(mentionKey(e,ta)) return; if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){e.preventDefault(); sendOrStop();} });
+  ta.addEventListener('input',()=>{ mentionCheck(ta); slashCheck(ta); }); ta.addEventListener('blur',()=>setTimeout(()=>{ mentionClose(); slashClose(); },150));
   send.onclick=sendOrStop;
   n.querySelector('.attach').onclick=()=>fi.click();
   fi.onchange=async()=>{ await addFiles(fi.files); fi.value=''; };
@@ -1049,7 +1082,7 @@ function render(){
   } else {
     view.className='thread';
     conv.messages.forEach((m,i)=>view.appendChild(msgEl(m,i)));
-    dock.appendChild(composer); drawMeta();
+    dock.appendChild(composer); drawMeta(); drawFU();
     const f=document.createElement('div'); f.className='foot'; f.textContent='모든 내용은 이 Mac 안에서만 처리됩니다'; dock.appendChild(f);
     requestAnimationFrame(()=>scrollDown(true));
   }
@@ -1141,12 +1174,14 @@ function scrollDown(force){ const s=$('#scroll'); if(force||s.scrollHeight-s.scr
 
 /* ---------------- send / stream ---------------- */
 function submit(){
-  const text=composer.ta.value.trim(); if(!text && !pending.length) return;
+  let text=composer.ta.value.trim(); if(!text && !pending.length) return;
+  slashClose(); const shown=text;
+  if(text.startsWith('/')){ const r=slashRun(text); if(r===true){ composer.ta.value=''; composer.ta.style.height='auto'; return; } if(typeof r==='string') text=r; }
   if(pending.some(f=>f.loading)){ toast('파일을 읽는 중이에요. 잠시만요'); return; }
   const texts=pending.filter(f=>!f.image), imgs=pending.filter(f=>f.image);
   let content=text || (imgs.length?'이 이미지를 보고 처리해줘.':'');
   if(texts.length) content+='\n\n'+texts.map(f=>`[첨부 파일: ${f.name}]${f.path?` (원본: ${f.path})`:''}\n\`\`\`\n${f.text}\n\`\`\``).join('\n\n');
-  const display=text+(texts.length?'\n\n'+texts.map(f=>'· '+f.name).join('\n'):'');
+  const display=shown+(texts.length?'\n\n'+texts.map(f=>'· '+f.name).join('\n'):'');
   if(!conv) conv={id:'c'+Date.now().toString(36)+Math.random().toString(36).slice(2,6), title:(text||pending[0].name).slice(0,40), messages:[], folder, kind};
   const um={role:'user',content,display}; if(imgs.length) um.images=imgs.map(f=>f.image.split(',')[1]);
   conv.messages.push(um); composer.ta.value=''; composer.ta.style.height='auto'; pending=[];
@@ -1190,7 +1225,7 @@ async function generate(C=conv, opt={}){
   const sub=!!opt.sub, panel=opt.side&&!sub, fd=sub?(C.folder||''):folder;
   const req={model,conv:C.id,skill:panel||sub?'':mode,think:useFocus,tools:panel?false:!!fd,folder:panel?'':fd,kind:panel?'chat':(C.kind||kind),
     depth:opt.depth||depthNow(), ai_models:opt.ai_models, ai_effort:opt.ai_effort, team:opt.team||(model==='cloud:meeting'&&CSET&&CSET.main_team&&CSET.main_team.length?mainTeam():undefined),
-    messages:(opt.context||[]).concat(C.messages).map(m=>{const o={role:m.role,content:m.role==='assistant'?histContent(m):m.content}; if(m.images)o.images=m.images; return o;})};
+    messages:(opt.context||[]).concat(C.compactAt?[{role:'user',content:'[앞선 대화 요약 — 이것을 이어받아 계속한다]\n'+C.compact},{role:'assistant',content:'요약을 확인했어요. 이어서 할게요.'}].concat(C.messages.slice(C.compactAt)):C.messages).filter(m=>!m.compactNote).map(m=>{const o={role:m.role,content:m.role==='assistant'?histContent(m):m.content}; if(m.images)o.images=m.images; return o;})};
   if(!opt.side){ C.model=model; C.skill=mode; save(C); } else if(sub){ C.model=model; save(C); }     // 질문을 먼저 저장 → 답변 중에 다른 대화로 가도 목록에 남는다
   const ai={role:'assistant',content:'',thinking:'',parts:[],live:true,wait:'준비하는 중…'}; C.messages.push(ai);
   const run=RUNS[C.id]={conv:C, ai, ctrl:new AbortController()}; syncBusy(); renderConvs();
@@ -1231,6 +1266,7 @@ async function generate(C=conv, opt={}){
   if(opt.side){ opt.done&&opt.done(); if(sub){ await save(C); if(!PORDER.includes('sub')) toast('서브 에이전트 작업이 끝났어요'); } return; }
   if(conv===C) render(); else toast(`‘${(C.title||'대화').slice(0,20)}’ 답변이 끝났어요`);
   await save(C);
+  if(!run.ctrl.signal.aborted&&!ai.error&&(ai.content||'').length>20) followUp(C,ai);
 }
 
 
@@ -1508,7 +1544,7 @@ const applyTheme=t=>{ if(t) document.documentElement.dataset.theme=t; else delet
   document.querySelectorAll('#themeSeg button').forEach(b=>b.classList.toggle('on',b.dataset.t===t)); };
 applyTheme(store.get('theme',''));
 document.querySelectorAll('#themeSeg button').forEach(b=>b.onclick=()=>applyTheme(b.dataset.t));
-$('#setBtn').onclick=()=>{ initModelSel(); ghStatus(); tmLoad(); if(window.NEO_settingsBlock) NEO_settingsBlock(); $('#setSheet').classList.add('show'); }; $('#setClose').onclick=()=>$('#setSheet').classList.remove('show');
+$('#setBtn').onclick=()=>{ setPage('main'); initModelSel(); ghStatus(); tmLoad(); loadWorkSw(); if(window.NEO_settingsBlock) NEO_settingsBlock(); $('#setSheet').classList.add('show'); }; $('#setClose').onclick=()=>$('#setSheet').classList.remove('show');
 api('/api/settings').then(r=>r.json()).then(x=>{ $('#cityIn').value=x.city||''; $('#cityIn').placeholder=x.detected?('자동: '+x.detected+(x.detected_src==='IP 기준'?' (IP·부정확)':'')):'자동'; }).catch(()=>{});
 function initModelSel(){ return api('/api/settings').then(r=>r.json()).then(x=>{ CSET=x; drawMeta(); ['claude','codex','gemini','liner'].forEach(k=>{ const sel=$('#mdl_'+k); if(!sel||!x.choices) return;
     sel.innerHTML=x.choices[k].map(([id,lab])=>`<option value="${id}">${lab}</option>`).join(''); sel.value=x.current[k];
@@ -1649,6 +1685,46 @@ new MutationObserver(()=>document.querySelectorAll('.mapw[data-places]:not([data
 let CSET=null;
 const AIW={claude:{n:'Claude',c:'#D97757',i:'C'},codex:{n:'GPT',c:'#10A37F',i:'G'},gemini:{n:'Gemini',c:'#4C8DF6',i:'✦'},liner:{n:'Liner',c:'#1E6BFF',i:'L'}};
 const EORD=['low','medium','high','xhigh','max','ultra'];
+/* ---------------- 설정: 첫 화면(중요한 것) + 카테고리 페이지 ---------------- */
+function setPage(pg){ const sh=$('#setSheet'); let t='설정';
+  sh.querySelectorAll('.spage').forEach(x=>{ const on=x.dataset.pg===pg; x.classList.toggle('on',on); if(on&&pg!=='main') t=x.dataset.title; });
+  $('#setTitle').textContent=t; $('#setBack').hidden=pg==='main'; sh.querySelector('.panel').scrollTop=0; }
+document.querySelectorAll('#setSheet .snav').forEach(b=>b.onclick=()=>setPage(b.dataset.go));
+$('#setBack').onclick=()=>setPage('main');
+document.addEventListener('keydown',e=>{ if(e.key==='Escape'&&$('#setSheet').classList.contains('show')&&!$('#setBack').hidden){ e.stopPropagation(); setPage('main'); } },true);
+// AI 작업 방식 스위치 (프롬프트 제안·요약 및 다음 단계는 기본 켬, 동적 워크플로우는 기본 끔)
+const workOn=k=>{ const v=CSET&&CSET[k]; return k==='dyn_flow'? !!v : v!==false; };
+function loadWorkSw(){ [['suggestSw','suggest'],['recapSw','recap'],['dynSw','dyn_flow']].forEach(([id,k])=>{ const el=$('#'+id); el.checked=workOn(k);
+  el.onchange=async()=>{ await api('/api/settings',{method:'POST',body:JSON.stringify({[k]:el.checked})}); await refreshCSet();
+    toast({suggest:'프롬프트 제안',recap:'요약 및 다음 단계',dyn_flow:'동적 워크플로우'}[k]+(el.checked?' 켬':' 끔')); }; }); }
+
+/* ---------------- 답변 뒤: 요약 및 다음 단계 · 프롬프트 제안 ---------------- */
+const jpost=async(u,b)=>(await api(u,{method:'POST',body:JSON.stringify(b)})).json();
+const WORKY=/코드 작업|문서 파일|논문|파일 작업|이미지 생성|동적 워크플로우/;
+async function followUp(C,ai){
+  const recapOn=workOn('recap'), sugOn=workOn('suggest'); if(!recapOn&&!sugOn) return;
+  const work=(ai.parts||[]).some(p=>p.type==='checkpoint'||(p.type==='badge'&&WORKY.test(p.text||'')));
+  const wantRecap=recapOn&&work, wantP=sugOn&&!wantRecap;     // 요약이 보일 때는 제안을 숨긴다
+  if(!wantRecap&&!wantP) return;
+  const q=[...C.messages].reverse().find(m=>m.role==='user');
+  try{ const j=await jpost('/api/followup',{question:(q&&(q.display||q.content))||'',answer:ai.content||'',recap:wantRecap,prompts:wantP});
+    if(!j||(!j.summary&&!(j.prompts||[]).length)) return;
+    if(C.messages[C.messages.length-1]!==ai) return;           // 그 사이 새 질문을 보냈으면 버린다
+    ai.fu=j; await save(C); if(conv===C) drawFU();
+  }catch(e){} }
+function sendText(t){ composer.ta.value=t; submit(); }
+function drawFU(){ const old=$('#fuBox'); if(old) old.remove();
+  const last=conv&&conv.messages[conv.messages.length-1]; if(!last||last.role!=='assistant'||!last.fu||RUNS[conv.id]) return;
+  const f=last.fu, box=document.createElement('div'); box.id='fuBox'; box.className='fu';
+  if(f.summary&&workOn('recap')){ box.innerHTML=`<div class="fu-card"><div class="fu-h">요약 및 다음 단계</div><div></div><div class="fu-acts"></div></div>`;
+    box.querySelector('.fu-card > div:nth-child(2)').textContent=f.summary;
+    (f.next||[]).forEach(t=>{ const b=document.createElement('button'); b.textContent=t; b.onclick=()=>sendText(t); box.querySelector('.fu-acts').appendChild(b); });
+    if(!(f.next||[]).length) box.querySelector('.fu-acts').remove(); }
+  else if((f.prompts||[]).length&&workOn('suggest')){ box.innerHTML='<div class="fu-chips"></div>';
+    f.prompts.forEach(t=>{ const b=document.createElement('button'); b.textContent=t; b.title='눌러서 입력창에 넣기 (Tab: 첫 제안)';
+      b.onclick=()=>{ composer.ta.value=t; composer.ta.focus(); composer.ta.dispatchEvent(new Event('input')); }; box.firstChild.appendChild(b); }); }
+  else return;
+  const lastEl=$('#view .msg.last')||$('#view').lastElementChild; (lastEl&&lastEl.parentNode===$('#view'))? lastEl.after(box) : $('#view').appendChild(box); }
 async function refreshCSet(){ try{ CSET=await (await api('/api/settings')).json(); }catch(e){} drawMeta(); }
 const shortModel=(k,id)=>{ const c=((CSET&&CSET.choices&&CSET.choices[k])||[]).find(x=>x[0]===id); return c?c[1].replace(/\s*\(.*\)\s*$/,''):id; };
 const effName=(k,m,e)=>{ const l=((CSET.effort_choices||{})[k]||{})[m]||[]; const f=l.find(x=>x[0]===e); return f?f[1]:'자동'; };
@@ -1819,6 +1895,96 @@ async function sbPick(el,post,done){ el.innerHTML='<div class="merr">Supabase �
     for(let i=0;i<60;i++){ await new Promise(z=>setTimeout(z,5000)); const st=await post('/api/db/project-status',{ref:c.ref}); if(st.status==='ACTIVE_HEALTHY'){ const x=await post('/api/db/connect',{type:'supabase',ref:c.ref}); if(x.ok){ toast('새 Supabase 프로젝트를 연결했어요'); done(); } else alert(x.error); return; } }
     el.innerHTML='<div class="merr">아직 준비 중이에요. 잠시 뒤 다시 열어 주세요.</div>'; }; }
 
+/* ---------------- / 명령어 — Claude Code·Codex(GPT)·Gemini CLI 에서 쓰던 명령을 NEO 어디서든 ---------------- */
+const SL_P={
+  init:'이 작업 폴더를 살펴보고 프로젝트 지침 파일(CLAUDE.md·AGENTS.md 같은 것)을 만들어줘. 구조, 빌드·실행·테스트 명령, 코드 규칙, 주의할 점을 짧고 정확하게. 이미 있으면 최신 상태로 고쳐줘.',
+  review:'작업 폴더의 최근 변경(git diff, 커밋 안 한 것 포함)을 코드 리뷰해줘. 버그·엣지 케이스·보안 문제를 심각한 순으로, 파일:줄과 함께. 고치지는 말고 보고만.',
+  'security-review':'작업 폴더의 변경 사항을 보안 관점에서 검토해줘 (주입, 비밀 키 노출, 권한, 입력 검증). 심각한 순으로 파일:줄과 함께.',
+  diff:'작업 폴더에서 아직 커밋하지 않은 변경(git diff)을 파일별로 요약해서 보여줘.',
+  pr_comments:'이 저장소의 열린 PR 리뷰 코멘트를 gh 로 가져와 요약해줘.',
+  plan:'먼저 계획만 세워서 보여줘. 내가 확인하기 전에는 파일을 만들거나 바꾸지 마.\n\n',
+};
+const SLASH=[
+  ['help','쓸 수 있는 / 명령 모두 보기',()=>{ composer.ta.value='/'; slashCheck(composer.ta,true); return true; },['?','commands']],
+  ['clear','새 대화 시작 (지금 대화는 목록에 남아요)',()=>{ newChat(); return true; },['new','reset']],
+  ['compact','지금까지 대화를 요약해서 이어가기 (긴 대화를 가볍게)',a=>{ compactConv(a); return true; },['compress','summarize']],
+  ['model','AI 바꾸기 · /model claude|gpt|gemini|nexus',a=>{ slashModel(a); return true; }],
+  ['effort','AI별 모델·사고 정도 설정',()=>{ $('#setBtn').click(); setPage('ai'); return true; },['think','thinking']],
+  ['fast','빠른 답변 켜고 끄기 (Fast ↔ Thorough)',()=>{ setDepth(depthNow()==='fast'?'thorough':'fast'); return true; }],
+  ['depth','검토·수정 반복 정도 · /depth fast|balanced|thorough|hard',a=>{ const v=(a||'').trim().toLowerCase(); if(DEPTH.some(x=>x[0]===v)) setDepth(v); else toast('fast · balanced · thorough · hard 중에서 골라 주세요'); return true; }],
+  ['memory','지침·기억 열기',()=>{ openIns(); return true; }],
+  ['init','이 폴더용 프로젝트 지침 파일 만들기',a=>SL_P.init+(a?'\n추가 요청: '+a:'')],
+  ['review','최근 변경 코드 리뷰',a=>SL_P.review+(a?'\n특히: '+a:'')],
+  ['security-review','변경 사항 보안 검토',a=>SL_P['security-review']+(a?'\n특히: '+a:'')],
+  ['diff','커밋 안 한 변경 보기',()=>SL_P.diff],
+  ['plan','계획만 먼저 세우기 · /plan 할 일',a=>a?SL_P.plan+a:(toast('/plan 뒤에 할 일을 적어 주세요'),true)],
+  ['pr_comments','PR 리뷰 코멘트 가져오기',()=>SL_P.pr_comments,['pr-comments']],
+  ['btw','사이드 채팅에 따로 묻기 · /btw 질문',a=>{ slashSide(a); return true; },['side']],
+  ['agents','서브 에이전트 창 열기',()=>{ if(!PORDER.includes('sub')) openPane('sub'); return true; },['sub','tasks']],
+  ['terminal','터미널 창 열기',()=>{ if(!PORDER.includes('term')) openPane('term'); return true; },['term','bash','shell']],
+  ['usage','AI 사용량 보기',()=>{ openUsage(); return true; },['cost','stats','status','limits']],
+  ['resume','지난 대화 찾기',()=>{ const s=$('#search'); if(s){ s.focus(); } return true; },['chat','history']],
+  ['rename','대화 이름 바꾸기 · /rename 새 이름',a=>{ if(conv&&a){ conv.title=a.slice(0,60); save(conv); renderConvs(); toast('이름을 바꿨어요'); } else toast('/rename 뒤에 새 이름을 적어 주세요'); return true; }],
+  ['export','이 대화를 파일(.md)로 저장',()=>{ exportConv(); return true; }],
+  ['copy','마지막 답변 복사',()=>{ const m=conv&&[...conv.messages].reverse().find(x=>x.role==='assistant'); if(m){ navigator.clipboard.writeText(m.content||''); toast('복사했어요'); } return true; }],
+  ['rewind','작업 되돌리기 (마지막 변경 카드로)',()=>{ const c=[...document.querySelectorAll('#view .ckpt,#view [class*="checkpoint"]')].pop(); if(c){ c.scrollIntoView({behavior:'smooth',block:'center'}); toast('카드의 ‘되돌리기’를 누르면 이전 상태로 돌아가요'); } else toast('이 대화에는 되돌릴 파일 변경이 없어요'); return true; },['undo','restore']],
+  ['schedule','예약·반복 작업',()=>{ openSched(); return true; },['loop']],
+  ['skills','작업 모드(스킬) 고르기',()=>{ $('#modeBtn').click(); return true; }],
+  ['config','설정 열기',()=>{ $('#setBtn').click(); return true; },['settings','permissions','approvals']],
+  ['mcp','연결된 AI·도구 관리',()=>{ $('#setBtn').click(); setPage('team'); return true; },['tools','login','logout','ide']],
+  ['theme','화면 모드 바꾸기 (자동→라이트→다크)',()=>{ const bs=[...$('#themeSeg').children], i=bs.findIndex(b=>b.classList.contains('on')); bs[(i+1)%bs.length].click(); return true; }],
+  ['exit','열린 옆 창 모두 닫기',()=>{ [...PORDER].forEach(k=>closePane(k)); return true; },['quit']],
+];
+let SLCUSTOM={key:'',t:0,list:[]}, SLITEMS=[], SLSEL=0;
+async function slashCustom(){ const key=folder||''; if(SLCUSTOM.key===key&&Date.now()-SLCUSTOM.t<30000) return SLCUSTOM.list;
+  try{ SLCUSTOM={key,t:Date.now(),list:await (await api('/api/commands?folder='+encodeURIComponent(folder||''))).json()}; }catch(e){ SLCUSTOM={key,t:Date.now(),list:[]}; } return SLCUSTOM.list; }
+const slashFind=n=>SLASH.find(c=>c[0]===n||(c[3]||[]).includes(n));
+function slashClose(){ const m=$('#slashMenu'); if(m) m.remove(); SLITEMS=[]; }
+async function slashCheck(ta,all){ const mm=ta.value.match(/^\/([\w:\-?]*)$/); if(!mm){ slashClose(); return; } const q=all?'':mm[1].toLowerCase();
+  const cus=(await slashCustom()).map(c=>({name:c.name,desc:c.desc+' · '+c.src,custom:c}));
+  const skills=(SKILLS||[]).filter(k=>k&&k.name).map(k=>({name:k.name,desc:'스킬 · '+((k.description||'').slice(0,60)),skill:k.name}));
+  const base=SLASH.map(c=>({name:c[0],desc:c[1]}));
+  const seen=new Set(); SLITEMS=base.concat(cus,skills).filter(x=>{ if(seen.has(x.name)) return false; seen.add(x.name); return true; })
+    .filter(x=>!q||x.name.toLowerCase().includes(q)||(slashFind(q)&&slashFind(q)[0]===x.name))
+    .sort((a,b)=>(a.name.toLowerCase().indexOf(q)-b.name.toLowerCase().indexOf(q))||0).slice(0,all?80:12);
+  if(!SLITEMS.length){ slashClose(); return; } SLSEL=0; drawSlash(ta); }
+function drawSlash(ta){ let m=$('#slashMenu'); if(!m){ m=document.createElement('div'); m.id='slashMenu'; m.className='localmenu mentionmenu slashmenu'; document.body.appendChild(m); }
+  m.innerHTML='<div class="lmh">/ 명령 · Claude·GPT·Gemini 명령과 내가 만든 명령</div>'+SLITEMS.map((c,i)=>`<button class="${i===SLSEL?'on':''}" data-i="${i}"><b>/${esc(c.name)}</b><span>${esc(c.desc||'')}</span></button>`).join('');
+  m.querySelectorAll('button').forEach(b=>b.onmousedown=e=>{ e.preventDefault(); slashPick(ta,+b.dataset.i); });
+  const on=m.querySelector('button.on'); if(on) on.scrollIntoView({block:'nearest'});
+  const r=(composer||ta).getBoundingClientRect(); m.style.left=(r.left+12)+'px'; m.style.top=Math.max(8,r.top-m.offsetHeight-6)+'px'; }
+function slashPick(ta,i){ const c=SLITEMS[i]; if(!c) return; slashClose(); ta.value='/'+c.name+' '; ta.focus(); ta.dispatchEvent(new Event('input'));
+  const b=slashFind(c.name); if(b&&b[2].length===0){ submit(); } }
+function slashKey(e,ta){
+  if(e.key==='Tab'&&!e.shiftKey&&!ta.value&&!$('#slashMenu')){ const l=conv&&conv.messages[conv.messages.length-1]; const p=l&&l.fu&&(l.fu.prompts||[])[0];
+    if(p&&$('#fuBox .fu-chips')){ e.preventDefault(); ta.value=p; ta.dispatchEvent(new Event('input')); return true; } }
+  if(!SLITEMS.length||!$('#slashMenu')) return false;
+  if(e.key==='ArrowDown'||e.key==='ArrowUp'){ e.preventDefault(); SLSEL=(SLSEL+(e.key==='ArrowDown'?1:-1)+SLITEMS.length)%SLITEMS.length; drawSlash(ta); return true; }
+  if((e.key==='Enter'||e.key==='Tab')&&!e.isComposing){ e.preventDefault(); slashPick(ta,SLSEL); return true; }
+  if(e.key==='Escape'){ slashClose(); return true; } return false; }
+// 보내기 전에: 내장 명령은 바로 실행(true), 프롬프트형은 바꾼 글을 돌려준다(string), 아니면 그대로(null)
+function slashRun(text){ const mm=text.match(/^\/([\w:\-?]+)(?:\s+([\s\S]*))?$/); if(!mm) return null; const name=mm[1], args=(mm[2]||'').trim();
+  const b=slashFind(name); if(b) return b[2](args);
+  const c=(SLCUSTOM.list||[]).find(x=>x.name===name);
+  if(c){ const parts=args.split(/\s+/); let p=c.prompt.replace(/\$ARGUMENTS|\{\{args\}\}/g,args).replace(/\$(\d)/g,(_,n)=>parts[+n-1]||'');
+    if(args&&!/\$ARGUMENTS|\{\{args\}\}|\$\d/.test(c.prompt)) p+='\n\n'+args; return p; }
+  const sk=(SKILLS||[]).find(k=>k.name===name); if(sk){ setMode(sk.dir||sk.name); if(!args){ toast(`‘${sk.name}’ 스킬로 진행해요. 할 일을 적어 주세요`); return true; } return args; }
+  return null; }
+function slashModel(a){ const v=(a||'').trim().toLowerCase(); if(!v){ $('#setBtn').click(); setPage('ai'); return; }
+  const id={claude:'cloud:claude',gpt:'cloud:codex',chatgpt:'cloud:codex',codex:'cloud:codex',gemini:'cloud:gemini',nexus:'cloud:meeting',meeting:'cloud:meeting'}[v];
+  if(id&&hasModel(id)){ setModel(id); render(); toast('AI: '+v); } else toast('claude · gpt · gemini · nexus 중에서 골라 주세요'); }
+function slashSide(a){ if(!PORDER.includes('side')) openPane('side'); if(!a) return; const el=paneEl('side'), ta=el&&el.querySelector('textarea'); if(ta){ ta.value=a; paneSend('side'); } }
+function exportConv(){ if(!conv){ toast('저장할 대화가 없어요'); return; }
+  const md='# '+(conv.title||'대화')+'\n\n'+conv.messages.map(m=>(m.role==='user'?'## 나\n\n'+(m.display||m.content):'## AI\n\n'+(m.content||''))).join('\n\n');
+  const a=document.createElement('a'); a.href=URL.createObjectURL(new Blob([md],{type:'text/markdown'})); a.download=((conv.title||'대화').replace(/[\\/:*?"<>|]+/g,'_').slice(0,40))+'.md'; a.click(); toast('대화를 .md 파일로 저장했어요'); }
+async function compactConv(extra){ if(!conv||conv.messages.length<2){ toast('요약할 대화가 아직 없어요'); return; } if(RUNS[conv.id]){ toast('답변이 끝난 뒤에 해 주세요'); return; }
+  const C=conv; toast('대화를 요약하는 중이에요…');
+  const from=C.compactAt||0, msgs=C.messages.slice(from).map(m=>({role:m.role,content:m.role==='assistant'?histContent(m):m.content}));
+  if(C.compact) msgs.unshift({role:'user',content:'[이전 요약]\n'+C.compact});
+  const j=await jpost('/api/compact',{messages:msgs.concat(extra?[{role:'user',content:'요약할 때 특히 챙길 것: '+extra}]:[])});
+  if(!j.ok||!j.summary){ toast('요약하지 못했어요: '+(j.error||'빈 응답')); return; }
+  C.compact=j.summary; C.compactAt=C.messages.length; C.messages.push({role:'assistant',content:'**대화를 요약했어요.** 이제부터 AI는 아래 요약과 그 뒤의 대화만 보고 이어가요.\n\n'+j.summary,parts:[{type:'text',text:'**대화를 요약했어요.** 이제부터 AI는 아래 요약과 그 뒤의 대화만 보고 이어가요.\n\n'+j.summary}],compactNote:true});
+  C.compactAt=C.messages.length; await save(C); if(conv===C) render(); }
 // ---------------------------------------------------------------- @파일 언급 (Cursor 방식)
 let MFILES={key:'',t:0,list:[]}, MSEL=0, MITEMS=[];
 async function mentionFiles(){ const key=(folder||'')+'|'+(conv?conv.id:''); if(MFILES.key===key&&Date.now()-MFILES.t<20000) return MFILES.list;

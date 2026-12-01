@@ -261,6 +261,7 @@ window.NEO_applyNames=applyNames;
 async function settingsBlock(){
   const panel=$('#setSheet .panel'); if(!panel) return;
   let box=$('#acctBox'); if(!box){ box=document.createElement('div'); box.id='acctBox'; panel.querySelector('h3').after(box); }
+  const placeTop=()=>{ const top=$('#acctTop'); if(top&&box.firstElementChild){ top.innerHTML=''; top.appendChild(box.firstElementChild); } };
   const [me,st]=await Promise.all([J('/api/auth/me').catch(()=>({})),J('/api/ai/status').catch(()=>null)]);
   NEO_ME=me.user||null; setAdmin(me);
   const leadCur=(st&&st.lead&&st.lead.all)||'auto';
@@ -275,6 +276,7 @@ async function settingsBlock(){
     <div class="opt"><span>할루시네이션 억제<br><small class="sub2">AI들이 서로의 답에서 사실·숫자·출처를 교차 검증하고 틀린 내용을 고쳐요 (조금 느려져요)</small></span><input type="checkbox" id="acFact" class="sw" ${!st||st.fact_check!==false?'checked':''}></div>
     <div class="opt"><span>에이전트가 브라우저도 다루기<br><small class="sub2">Claude·GPT가 NEO 전용 브라우저 창을 직접 열어 클릭·입력·확인해요 (Chrome·Edge 필요 · 결제·전송은 안 함)</small></span><input type="checkbox" id="acBrowser" class="sw" ${st&&st.agent_browser?'checked':''}></div>
     <div class="opt"><span>로컬 AI<br><small class="sub2">인터넷 없이 쓰는 모델 내려받기·자동 설정</small></span><button class="pbtn" id="acLocal">설정…</button></div>`;
+  placeTop();   // 계정 줄은 설정 첫 화면에, 나머지(AI 팀)는 'AI 팀 · 이름' 안에
   const on=(id,ev,fn)=>{ const e=$('#'+id); if(e) e[ev]=fn; };
   on('acIn','onclick',()=>{ $('#setSheet').classList.remove('show'); openGate(); authView('login'); });
   on('acOut','onclick',async()=>{ await P('/api/auth/logout'); toast2('로그아웃했어요'); settingsBlock(); });
