@@ -542,9 +542,23 @@ function deco(){ const v=document.getElementById('view'); if(!v) return;
     const ts=LEO.tasks||[]; h.innerHTML=`<div class="leoav">${esc(LEO.emoji||'🦁')}</div><div class="lm"><b>${esc(LEO.name||'LEO')}</b><span>항상 켜져 있는 개인 에이전트 · 할 일을 맡기면 정해진 시각에 처리하고 여기서 보고해요</span>
       <div class="leotasks">${ts.length?ts.map(x=>`<i>⏰ ${esc(x.title||x.prompt.slice(0,20))}</i>`).join(''):'<i>맡긴 할 일 없음 · “매일 아침 9시에 오늘 일정 정리해 줘”처럼 말해 보세요</i>'}</div></div><button class="pbtn">설정</button>`;
     h.querySelector('button').onclick=leoEdit; (v.querySelector('.home')||v).prepend(h); }
+  if(conv&&conv.id==='leo'&&LEO&&LEO.setup) leoHome(v);
   const st=(conv&&conv.study)||(!conv&&window.NEO_NEXT&&NEO_NEXT.study);
   if(st&&!v.querySelector('.wsstudy')){ const p=document.createElement('div'); p.style.textAlign='center'; p.innerHTML='<span class="wsstudy">🎓 학습 모드 · 단계별로 이끌고 확인 문제·플래시카드를 줘요'+(conv?'':' <button>끄기</button>')+'</span>';
     const b=p.querySelector('button'); if(b) b.onclick=()=>{ window.NEO_NEXT=null; render(); }; (v.querySelector('.home')||v).prepend(p); } }
+function leoHome(v){ const ts=LEO.tasks||[], empty=v.classList.contains('home');
+  if(!v.querySelector('.leobar')){ const h=document.createElement('div'); h.className='leobar'+(empty?' big':''); h.style.setProperty('--lc',LEO.color||'#8B5CF6');
+    h.innerHTML=`<div class="leoav">${esc(LEO.emoji||'🦁')}</div><div class="lm"><b>${esc(LEO.name||'LEO')}</b><span>${ts.length?'맡긴 할 일 '+ts.length+'개 · 정해진 시각에 처리하고 여기서 보고해요':'항상 켜져 있는 개인 에이전트 · 할 일을 맡기면 정해진 시각에 처리해요'}</span></div><button class="pbtn" title="LEO 설정">설정</button>`;
+    h.querySelector('button').onclick=()=>{ document.getElementById('setSheet').classList.add('show'); setPage('leo'); };
+    (empty?v:v).prepend(h); }
+  if(empty&&!v.querySelector('.leoex')){
+    v.querySelectorAll('.neo-orb,.hello,.dayrow,.lede,.quick').forEach(x=>x.style.display='none');
+    const ta=document.querySelector('.composer textarea'); if(ta) ta.placeholder=(LEO.name||'LEO')+'에게 맡길 일을 말해 보세요';
+    const ex=document.createElement('div'); ex.className='leoex';
+    const items=['매일 아침 9시에 오늘 날씨와 일정 정리해 줘','매주 월요일 아침에 이번 주 과제 마감 알려 줘','1시간마다 내 GitHub 저장소에 새 이슈 있는지 봐 줘','지금 뭘 해 줄 수 있는지 알려 줘'];
+    ex.innerHTML=(ts.length?`<div class="leotasks">${ts.map(x=>`<i>⏰ ${esc(x.title||String(x.prompt||'').slice(0,24))}</i>`).join('')}</div>`:'')+items.map(t=>`<button>${esc(t)}</button>`).join('');
+    ex.querySelectorAll('button').forEach(b=>b.onclick=()=>{ const ta=document.querySelector('.composer textarea'); if(!ta) return; ta.value=b.textContent; ta.dispatchEvent(new Event('input')); ta.focus(); });
+    const c=v.querySelector('.composer'); c?c.after(ex):v.appendChild(ex); } }
 let DQ=0; new MutationObserver(()=>{ if(DQ) return; DQ=setTimeout(()=>{ DQ=0; deco(); },30); }).observe(document.getElementById('view'),{childList:true,subtree:true});
 const _r=window.render; window.render=function(){ _r.apply(this,arguments); deco(); };
 
