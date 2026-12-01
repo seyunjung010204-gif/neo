@@ -4,7 +4,7 @@
 실행:  python3 ~/local-claude/server.py      ->  http://localhost:8787
 기능:  스트리밍 채팅 · 스킬 · 확장 사고 · 이미지 인식 · 파이썬 실행 도구(PPT/PDF/Word/Excel 생성) · 파일 다운로드
 """
-import json, mimetypes, os, platform, re, subprocess, sys, time, urllib.request, urllib.error, urllib.parse
+import json, mimetypes, os, platform, re, subprocess, sys, time, uuid, urllib.request, urllib.error, urllib.parse
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from pathlib import Path
 
@@ -295,6 +295,8 @@ def system_prompt(skill_dir, tools, work, user_folder=False, kind="chat", hint="
     mem = memory_text()
     if mem:
         parts.append("# 사용자에 대해 기억하고 있는 것\n" + mem)
+    if SCOPE.get():
+        parts.append(SCOPE.get())
     if kind == "code":
         parts.append(CODE_PROMPT.format(work=work))
         for name in ("CLAUDE.md", "AGENTS.md"):
@@ -873,6 +875,9 @@ import providers
 import updater
 import devserver
 import appdb
+import meta
+import limits
+SCOPE = contextvars.ContextVar('scope', default='')
 
 
 def datetime_now():
@@ -920,6 +925,8 @@ def profile_text(limit=6000):
     mem = memory_text()
     if mem:
         head += "\n\n[사용자에 대해 기억하고 있는 것 — 답할 때 자연스럽게 반영한다]\n" + mem
+    if SCOPE.get():
+        head += "\n\n" + SCOPE.get()
     f = CONFIG / "CLAUDE.md"
     if not f.exists():
         return head
@@ -1643,7 +1650,8 @@ class CloudRun:
         # ---- 파일·코드·문서·이미지 작업 (Nexus 협업)
         #  코드:   설계 회의(전원 병렬) → 합의된 완료 조건 → 실행 담당 구현·테스트 → 전원 diff 교차 검토 → 수정 (최대 2회 반복)
         #  문서·논문: 분담 자료 조사(전원 병렬, 출처 포함) → 실행 담당 제작 → 전원 검토(파일·슬라이드 확인) → 수정 (최대 2회)
-        lead = pick_lead(members, task)
+        lead = self.d.get("lead") if self.d.get("lead") in members and (task == "chat" or cloud.can_edit(self.d.get("lead"))) \
+            else pick_lead(members, task)
         others = [m for m in members if m != lead]
         if exam and task in ("code", "task"):
             others = []          # 시험 중 코드 단계는 속도 우선: 한 AI가 바로 실행
@@ -1807,8 +1815,8 @@ class H(BaseHTTPRequestHandler):
 
     def do_GET(self):
         p = urllib.parse.unquote(self.path.split("?")[0])
-        if p == "/onboard.js":
-            b = (APP / "onboard.js").read_bytes()
+        if p in ("/onboard.js", "/workspace.js"):
+            b = (APP / p[1:]).read_bytes()
             self.send_response(200)
             self.send_header("Content-Type", "application/javascript; charset=utf-8")
             self.send_header("Content-Length", str(len(b)))
@@ -2044,6 +2052,26 @@ class H(BaseHTTPRequestHandler):
                 return self.send_json([])
         if p == "/api/schedules":
             return self.send_json({"items": sched_load(), "running": sorted(_SCHED_RUNNING)})
+        if p == "/api/limits":
+            return self.send_json(limits.all_limits("force=1" in self.path))
+        if p == "/api/projects":
+            return self.send_json({"projects": meta.projects(), "sections": meta.sections()})
+        if p == "/api/devices":
+            return self.send_json(meta.devices())
+        if p == "/api/artifacts":
+            return self.send_json(meta.artifacts())
+        if p == "/api/device":
+            return self.send_json(meta.device())
+        if p == "/api/github/repos":
+            return self.send_json(meta.github_repos())
+        if p == "/api/remote":
+            s = meta.rc_state()
+            live = meta.RC["code"] if meta.RC["code"] and time.time() < meta.RC["exp"] else None
+            return self.send_json({"on": s.get("on", False), "paired": s.get("paired", []), "code": live,
+                                   "exp": meta.RC["exp"] if live else 0, "device": meta.device(),
+                                   "login": bool(account.me()), "err": meta.RC["err"]})
+        if p == "/api/remote/inbox":
+            return self.send_json(meta.rc_inbox())
         if p == "/api/usage":
             try:
                 u = json.loads((cloud.SETTINGS.parent / "usage.json").read_text(encoding="utf-8"))
@@ -2077,8 +2105,14 @@ class H(BaseHTTPRequestHandler):
                     ans = next((m.get("content", "") for m in reversed(d.get("messages", []))
                                 if m.get("role") == "assistant" and m.get("content")), "")
                     preview = re.sub(r"[#*`>|\-\n]+", " ", ans).strip()[:60]
+                    ais = d.get("ais") or sorted({m.get("ai") or m.get("model") for m in d.get("messages", [])
+                                                  if m.get("role") == "assistant" and (m.get("ai") or m.get("model"))})[:4]
                     items.append({"id": d["id"], "title": d.get("title", ""), "preview": preview, "kind": d.get("kind", "chat"),
-                                  "updated": d.get("updated", f.stat().st_mtime)})
+                                  "updated": d.get("updated", f.stat().st_mtime), "pinned": d.get("pinned", 0),
+                                  "archived": bool(d.get("archived")), "project": d.get("project", ""), "section": d.get("section", ""),
+                                  "device": d.get("device") or {}, "folder": d.get("folder", ""), "model": d.get("model", ""),
+                                  "ais": ais, "git": meta.git_info(os.path.expanduser(d.get("folder") or "")) if d.get("folder") else {},
+                                  "has_memory": bool(d.get("memory")), "files": (d.get("files") or [])[-3:]})
                 except Exception:
                     pass
             return self.send_json(sorted(items, key=lambda x: -float(x["updated"] or 0)))
@@ -2383,6 +2417,50 @@ class H(BaseHTTPRequestHandler):
                 if b["project"].strip() or f.exists():
                     f.write_text(b["project"].strip() + "\n", encoding="utf-8")
             return self.send_json({"ok": True})
+        if self.path == "/api/projects":
+            return self.send_json({"ok": True, "project": meta.project_save(self.body())})
+        if self.path == "/api/projects/delete":
+            meta.project_delete(self.body().get("id", ""))
+            return self.send_json({"ok": True})
+        if self.path == "/api/sections":
+            meta.sections_save(self.body().get("sections") or [])
+            return self.send_json({"ok": True})
+        if self.path == "/api/github/clone":
+            return self.send_json(meta.github_clone(self.body().get("repo", "")))
+        if self.path == "/api/remote":
+            return self.send_json(meta.rc_set(self.body().get("on")))
+        if self.path == "/api/remote/pair":
+            if not account.me():
+                return self.send_json({"error": "먼저 NEO 계정에 로그인해 주세요"}, 400)
+            return self.send_json(meta.rc_pair_code())
+        if self.path == "/api/remote/unpair":
+            return self.send_json(meta.rc_unpair(self.body().get("id", "")))
+        if self.path == "/api/conv-meta":
+            b = self.body()
+            f = DATA / f"{safe_id(b.get('id'))}.json"
+            if not f.exists():
+                return self.send_json({"error": "not found"}, 404)
+            d = json.loads(f.read_text(encoding="utf-8"))
+            for k in ("title", "pinned", "archived", "project", "section", "memory"):
+                if k in b:
+                    d[k] = b[k]
+            d["updated"] = d.get("updated", time.time()) if set(b) <= {"id", "pinned"} else time.time()
+            f.write_text(json.dumps(d, ensure_ascii=False), encoding="utf-8")
+            account.push_async("conversation", d["id"], d, updated=d["updated"])
+            return self.send_json({"ok": True})
+        if self.path == "/api/conv-fork":
+            b = self.body()
+            f = DATA / f"{safe_id(b.get('id'))}.json"
+            if not f.exists():
+                return self.send_json({"error": "not found"}, 404)
+            d = json.loads(f.read_text(encoding="utf-8"))
+            d["id"] = "c" + uuid.uuid4().hex[:12]
+            d["title"] = (d.get("title") or "기록") + " (포크)"
+            d["updated"] = time.time()
+            d.pop("pinned", None)
+            (DATA / f"{d['id']}.json").write_text(json.dumps(d, ensure_ascii=False), encoding="utf-8")
+            account.push_async("conversation", d["id"], d, updated=d["updated"])
+            return self.send_json({"ok": True, "id": d["id"]})
         if self.path == "/api/followup":
             b = self.body()
             return self.send_json(followup(b.get("question") or "", b.get("answer") or "", bool(b.get("recap")), bool(b.get("prompts"))))
@@ -2531,7 +2609,12 @@ class H(BaseHTTPRequestHandler):
                 if act == "resend":
                     return self.send_json(account.resend(b.get("email", ""), cb))
                 if act == "sync":
-                    return self.send_json(account.sync_all())
+                    r = account.sync_all()
+                    try:
+                        r["projects"] = meta.sync_projects()
+                    except Exception:
+                        pass
+                    return self.send_json(r)
                 if act == "oauth":
                     prov = b.get("provider")
                     if prov == "google":
@@ -2634,7 +2717,7 @@ class H(BaseHTTPRequestHandler):
                         nm[k] = str(body["naver_map"][k] or "").strip()
                 st["naver_map"] = nm
                 cloud._GEO.clear()
-            st.update({k: v for k, v in body.items() if k in ("city", "models", "effort", "always_meeting", "assistant_name", "team_presets", "main_team", "depth", "suggest", "recap", "dyn_flow")})
+            st.update({k: v for k, v in body.items() if k in ("city", "models", "effort", "always_meeting", "assistant_name", "team_presets", "main_team", "depth", "suggest", "recap", "dyn_flow", "device_name")})
             if not st.get("city"):
                 st.pop("city", None)
             cloud.SETTINGS.write_text(json.dumps(st, ensure_ascii=False, indent=1), encoding="utf-8")
@@ -2680,6 +2763,10 @@ class H(BaseHTTPRequestHandler):
         """요청 전·후로 작업 폴더 체크포인트를 찍고, 바뀐 파일이 있으면 '되돌리기·변경 보기' 카드를 보낸다."""
         d = self.body()
         self._body_cache = d
+        try:
+            SCOPE.set(meta.scope_text(safe_id(d.get("conv") or ""), d.get("project") or ""))
+        except Exception:
+            SCOPE.set("")
         folder = os.path.expanduser(d.get("folder") or "")
         work = Path(folder).resolve() if folder and os.path.isdir(folder) else WORK / safe_id(d.get("conv"))
         if not folder:
