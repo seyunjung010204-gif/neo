@@ -521,6 +521,23 @@ pre.diff .dc{color:#7a6ff0}pre.diff .dh{color:var(--text2,#888)}pre.diff .df{fon
 .inst{width:100%;box-sizing:border-box;border:0;border-radius:9px;background:var(--fill);padding:9px 11px;font:inherit;font-size:13.5px;color:var(--text);resize:vertical;outline:0}
 .inst:focus{box-shadow:0 0 0 3px var(--accent-soft)}
 .fins{margin-left:6px;font-size:12px;padding:3px 8px;border-radius:7px;color:var(--sub)}.fins:hover{background:var(--fill2);color:var(--text)}
+.agree{display:inline-flex;align-items:center;gap:6px;font-size:12px;font-weight:600;padding:3px 9px;border-radius:999px;margin:2px 0 8px}
+.agree.ok{background:rgba(52,199,89,.14);color:#1f9d45}.agree.mid{background:rgba(255,159,10,.16);color:#c77700}.agree.no{background:rgba(255,59,48,.13);color:#d70015}
+.agree span{font-weight:400;opacity:.9}
+.cmpwrap{position:fixed;inset:0;background:rgba(0,0,0,.35);z-index:45;display:flex;align-items:center;justify-content:center;padding:3vh 2vw}
+.cmp{background:var(--card);border-radius:14px;box-shadow:var(--shadow);width:100%;max-width:1300px;height:100%;display:flex;flex-direction:column}
+.cmp-h{display:flex;align-items:center;gap:8px;padding:12px 16px;border-bottom:1px solid var(--fill2)}.cmp-h b{font-size:15px}.cmp-h .x{margin-left:auto}
+.cmp-cols{flex:1;display:flex;gap:10px;padding:12px;overflow:auto;min-height:0}
+.cmp-col{flex:1 0 300px;display:flex;flex-direction:column;background:var(--fill);border-radius:11px;min-height:0}
+.cmp-col h4{margin:0;padding:10px 12px;font-size:13px;display:flex;align-items:center;gap:6px}.cmp-col h4 i{width:18px;height:18px;border-radius:6px;display:grid;place-items:center;color:#fff;font-style:normal;font-size:10px}
+.cmp-col .cb{flex:1;overflow:auto;padding:0 12px;font-size:13.5px}
+.cmp-col .cf{padding:10px 12px;border-top:1px solid var(--fill2)}
+.tbl{width:100%;border-collapse:collapse;font-size:13px;margin:6px 0 12px}.tbl th,.tbl td{padding:5px 6px;border-bottom:1px solid var(--fill2);text-align:left}.tbl th{color:var(--sub);font-weight:500}
+.tbl td.n{text-align:right;font-variant-numeric:tabular-nums}
+.schi{display:flex;align-items:center;gap:8px;padding:8px 0;border-bottom:1px solid var(--fill2);font-size:13px}.schi .t{flex:1;min-width:0}.schi .t b{display:block}.schi .t span{color:var(--sub);font-size:12px}
+.schf{display:grid;grid-template-columns:72px 1fr;gap:7px 8px;align-items:center;font-size:13px;margin-top:10px}
+.schf select,.schf input[type=time],.schf input[type=number]{font:inherit;font-size:13px;border:0;border-radius:8px;background:var(--fill);padding:5px 8px;color:var(--text)}
+.schf .days label{margin-right:6px;font-size:12px}
 </style>
 </head>
 <body>
@@ -623,6 +640,8 @@ pre.diff .dc{color:#7a6ff0}pre.diff .dh{color:var(--text2,#888)}pre.diff .df{fon
   <h3>설정</h3>
   <div class="opt"><span>NEO 버전<br><small id="verHint" style="color:var(--text2,#888);font-size:12px">확인 중…</small></span><button class="pbtn" id="updChk">업데이트 확인</button></div>
   <div class="opt"><span>화면 모드</span><div class="seg" id="themeSeg" style="margin:0"><button data-t="">자동</button><button data-t="light">라이트</button><button data-t="dark">다크</button></div></div>
+  <div class="opt"><span>예약·반복 작업<br><small style="color:var(--sub)">매일 브리핑, 주기적 확인 같은 일을 자동으로</small></span><button class="pbtn" id="schBtn">열기…</button></div>
+  <div class="opt"><span>AI 사용량<br><small style="color:var(--sub)">AI별 오늘·최근 사용 횟수, 한도 걸림</small></span><button class="pbtn" id="useBtn">보기…</button></div>
   <div class="opt"><span>지침 · 기억<br><small style="color:var(--sub)">모든 대화·프로젝트별 지침, AI가 기억하는 내용</small></span><button class="pbtn" id="insBtn">열기…</button></div>
   <div class="opt"><span>터미널에서 폴더 작업</span><button class="pbtn" id="ccBtn">열기…</button></div>
   <div class="opt"><span>메모리 비우기</span><button class="pbtn" id="unloadBtn">비우기</button></div>
@@ -667,6 +686,12 @@ pre.diff .dc{color:#7a6ff0}pre.diff .dh{color:var(--text2,#888)}pre.diff .df{fon
   <textarea id="insMemory" class="inst" rows="6" placeholder="- 나는 교통공학 전공 대학생이다"></textarea>
   <div class="prow"><button class="pbtn" id="insCancel">취소</button><button class="pbtn pri" id="insSave">저장</button></div>
 </div></div>
+<div class="sheet" id="usageSheet"><div class="panel" style="width:min(620px,94vw)"><h3>AI 사용량</h3><div id="usageBody"></div>
+  <div class="prow"><button class="pbtn pri" onclick="this.closest('.sheet').classList.remove('show')">닫기</button></div></div></div>
+<div class="sheet" id="schSheet"><div class="panel" style="width:min(600px,94vw)"><h3>예약·반복 작업</h3>
+  <p style="margin:0 0 6px;color:var(--sub);font-size:12.5px">NEO가 켜져 있는 동안 정한 때에 AI가 알아서 실행하고, 결과를 [예약] 대화로 남겨요.</p>
+  <div id="schList"></div><div id="schForm"></div>
+  <div class="prow"><button class="pbtn" onclick="this.closest('.sheet').classList.remove('show')">닫기</button></div></div></div>
 <div class="toast" id="toast"></div>
 <div class="lightbox" id="lightbox"><img></div>
 
@@ -1031,6 +1056,7 @@ function msgEl(m,i,side){
   if(side){} else if(m.role==='user') add('edit','수정',()=>{ if(busy)return; composer.ta.value=m.display||m.content; conv.messages=conv.messages.slice(0,i); render(); composer.ta.dispatchEvent(new Event('input')); });
   else add('redo','다시',()=>{ if(busy)return; conv.messages=conv.messages.slice(0,i); render(); generate(); });
   if(!side && m.role==='assistant' && (m.content||m.parts)) add('check','다른 AI로 검토',()=>reviewWith(m));
+  if(!side && cmpAnswers(m).length>=2) add('slides','나란히 비교',()=>openCompare(m,i));
   if(m.stats){const s=document.createElement('span');s.className='meta';s.textContent=m.stats;acts.appendChild(s)}
   d.appendChild(acts); return d;
 }
@@ -1062,7 +1088,11 @@ function fileCard(f){
   return c;
 }
 function partEl(p){
-  if(p.type==='text'){ const b=document.createElement('div'); b.className='b'; b.innerHTML=md(p.text||''); return b; }
+  if(p.type==='text'){ const b=document.createElement('div'); b.className='b'; let t=p.text||'';
+    const ag=t.match(/\n?>\s*합의\s*[:：]\s*([^\n]+)\s*$/);
+    if(ag){ t=t.slice(0,ag.index); const v=ag[1].trim(), cls=/갈림|다름|불일치/.test(v)?'no':/대체로|대부분|일부/.test(v)?'mid':'ok';
+      const [head,...rest]=v.split(/\s*[(（]/); b.innerHTML=`<div class="agree ${cls}" title="Nexus AI들의 의견이 얼마나 일치했는지">${cls==='ok'?'●':cls==='mid'?'◐':'○'} ${esc(head)}${rest.length?' <span>('+esc(rest.join('(')):''}</div>`+md(t); }
+    else b.innerHTML=md(t); return b; }
   if(p.type==='route'){ const b=document.createElement('div'); b.className='route'; b.textContent='자동 선택 · '+ROUTE_NAME(p.skill); return b; }
   if(p.type==='badge'){ const b=document.createElement('div'); b.className='badge'; b.textContent=p.text; return b; }
   if(p.type==='checkpoint') return cpCard(p);
@@ -1143,7 +1173,7 @@ async function generate(C=conv, opt={}){
   if(!opt.side && (C.kind||kind)==='code' && !caps(model).includes('tools') && MODELS.some(m=>m.name==='gpt-oss:20b')){ setModel('gpt-oss:20b',true); toast('코드 작업은 파일을 다룰 수 있는 ‘정밀’ 엔진으로 진행해요'); }
   const sub=!!opt.sub, panel=opt.side&&!sub, fd=sub?(C.folder||''):folder;
   const req={model,conv:C.id,skill:panel||sub?'':mode,think:useFocus,tools:panel?false:!!fd,folder:panel?'':fd,kind:panel?'chat':(C.kind||kind),
-    ai_models:opt.ai_models, ai_effort:opt.ai_effort, team:opt.team||undefined,
+    ai_models:opt.ai_models, ai_effort:opt.ai_effort, team:opt.team||(model==='cloud:meeting'&&CSET&&CSET.main_team&&CSET.main_team.length?mainTeam():undefined),
     messages:(opt.context||[]).concat(C.messages).map(m=>{const o={role:m.role,content:m.role==='assistant'?histContent(m):m.content}; if(m.images)o.images=m.images; return o;})};
   if(!opt.side){ C.model=model; C.skill=mode; save(C); } else if(sub){ C.model=model; save(C); }     // 질문을 먼저 저장 → 답변 중에 다른 대화로 가도 목록에 남는다
   const ai={role:'assistant',content:'',thinking:'',parts:[],live:true,wait:'준비하는 중…'}; C.messages.push(ai);
@@ -1188,13 +1218,101 @@ async function generate(C=conv, opt={}){
 }
 
 
+/* ---------------- Nexus: AI별 답 나란히 비교 · 골라서 이어가기 ---------------- */
+const WHO_KEY={Claude:'claude',ChatGPT:'codex',GPT:'codex',Gemini:'gemini',Liner:'liner'};
+function cmpAnswers(m){ return (m.parts||[]).filter(p=>p.type==='tool'&&p.name==='agent'&&p.output&&/의견|답변|조사/.test((p.args||{}).role||'')&&!/^\[(오류|시간 초과|차단)/.test(p.output)); }
+function openCompare(m,idx){ const list=cmpAnswers(m), C=conv; const final=(m.parts||[]).filter(p=>p.type==='text').map(p=>p.text).join('\n\n');
+  const cols=[{who:'Nexus 최종 정리',key:'',text:m.alt_final||final}].concat(list.map(p=>({who:p.args.who,key:WHO_KEY[p.args.who]||'',text:p.output})));
+  const w=document.createElement('div'); w.className='cmpwrap';
+  w.innerHTML=`<div class="cmp"><div class="cmp-h"><b>답 나란히 비교</b><span style="color:var(--sub);font-size:12.5px">마음에 드는 답을 골라 그 답으로 대화를 이어가요</span><button class="pbtn x">닫기</button></div><div class="cmp-cols"></div></div>`;
+  const box=w.querySelector('.cmp-cols');
+  cols.forEach((c,ci)=>{ const a=AIW[c.key]; const col=document.createElement('div'); col.className='cmp-col';
+    col.innerHTML=`<h4>${a?`<i style="background:${a.c}">${a.i}</i>`:'<i style="background:linear-gradient(135deg,#5E5CE6,#40C8E0)">N</i>'}${esc(c.who)}${ci===0&&m.picked?' <span style="color:var(--sub);font-weight:400">(원래 정리)</span>':''}</h4><div class="cb"></div><div class="cf"><button class="pbtn pri">${ci===0?'최종 정리로 이어가기':'이 답으로 이어가기'}</button></div>`;
+    col.querySelector('.cb').innerHTML=md(c.text);
+    col.querySelector('button').onclick=async()=>{ if(RUNS[C.id]){ toast('답변이 끝난 뒤에 골라 주세요'); return; }
+      if(!m.alt_final) m.alt_final=final;
+      const keep=(m.parts||[]).filter(p=>p.type!=='text'&&!(p.type==='badge'&&/^선택한 답/.test(p.text)));
+      m.parts=keep.concat(ci===0?[{type:'text',text:m.alt_final}]:[{type:'badge',text:'선택한 답: '+c.who+' (Nexus 최종 정리 대신)'},{type:'text',text:c.text}]);
+      if(ci===0){ delete m.alt_final; delete m.picked; } else m.picked=c.who;
+      m.content=m.parts.filter(p=>p.type==='text').map(p=>p.text).join('\n\n'); w.remove(); if(conv===C) render(); await save(C);
+      toast(ci===0?'최종 정리로 되돌렸어요':c.who+' 답으로 이어가요'); };
+    box.appendChild(col); });
+  w.querySelector('.x').onclick=()=>w.remove(); w.onclick=e=>{ if(e.target===w) w.remove(); }; document.body.appendChild(w); }
+
+/* ---------------- 팀 프리셋 (Nexus 팀·모델·사고 수준 묶음) ---------------- */
+const presets=()=>(CSET&&CSET.team_presets)||[];
+async function savePresets(list){ CSET.team_presets=list; await api('/api/settings',{method:'POST',body:JSON.stringify({team_presets:list})}); }
+async function addPreset(team,models,effort){ const name=(prompt('프리셋 이름 (예: 논문 팀, 코딩 팀)')||'').trim(); if(!name) return;
+  const list=presets().filter(x=>x.name!==name); list.push({name,team:[...team],models:{...models},effort:{...effort}}); await savePresets(list); toast(`‘${name}’ 프리셋을 저장했어요`); }
+async function applyPresetMain(pr){ const mods=Object.assign({},CSET.models||{},pr.models||{}), ef=Object.assign({},CSET.effort||{},pr.effort||{});
+  await api('/api/settings',{method:'POST',body:JSON.stringify({models:mods,effort:ef,main_team:pr.team||[]})}); await refreshCSet(); toast(`‘${pr.name}’ 팀으로 바꿨어요`); }
+const mainTeam=()=>{ const all=['claude','codex','gemini','liner'].filter(k=>NET.agents&&NET.agents[k]); const t=(CSET&&CSET.main_team)||[]; const f=all.filter(k=>t.includes(k)); return f.length?f:all; };
+
+/* ---------------- 사용량 ---------------- */
+async function openUsage(){ $('#setSheet').classList.remove('show'); const j=await (await api('/api/usage')).json();
+  const days=Object.keys(j.days||{}).sort().reverse().slice(0,7), whos=['claude','codex','gemini','liner'];
+  const row=(lab,d)=>`<tr><td>${lab}</td>`+whos.map(w=>{ const r=(d||{})[w]; return `<td class="n">${r?`${r.runs}회 · ${Math.round(r.secs/60)}분${r.fails?` · <span style="color:#d70015">실패 ${r.fails}</span>`:''}${r.limited?` · <b style="color:#d70015">한도 ${r.limited}</b>`:''}`:'—'}</td>`; }).join('')+'</tr>';
+  const cool=Object.entries(j.cool||{}).map(([w,s])=>`<div style="color:#d70015;font-size:13px;margin:4px 0">⏳ ${AIW[w]?AIW[w].n:w}: 사용량 한도에 걸려 ${Math.ceil(s/60)}분 쉬는 중 (그동안 다른 AI가 대신해요)</div>`).join('');
+  $('#usageBody').innerHTML=cool+`<table class="tbl"><tr><th>날짜</th>${whos.map(w=>`<th class="n">${AIW[w].n}</th>`).join('')}</tr>${days.length?days.map(d=>row(d===j.today?'오늘':d.slice(5),j.days[d])).join(''):'<tr><td colspan="5" style="color:var(--sub)">아직 기록이 없어요</td></tr>'}</table>
+    <p style="font-size:12px;color:var(--sub);margin:0">NEO에서 AI를 부른 횟수·시간이에요. 각 요금제의 정확한 남은 양은 Claude·ChatGPT·Gemini 앱에서 확인할 수 있어요.</p>`;
+  $('#usageSheet').classList.add('show'); }
+
+/* ---------------- 예약·반복 작업 ---------------- */
+const DAYN=['월','화','수','목','금','토','일'];
+const whenText=t=>t.every==='interval'?`${t.minutes}분마다`:t.every==='weekly'?`매주 ${(t.days||[]).map(d=>DAYN[d]).join('·')} ${t.time}`:`매일 ${t.time}`;
+let SCHED_SEEN=null;
+async function openSched(){ $('#setSheet').classList.remove('show'); await drawSched(); $('#schSheet').classList.add('show'); }
+async function drawSched(edit){ const j=await (await api('/api/schedules')).json(); const box=$('#schList');
+  box.innerHTML=j.items.length?'':'<p style="color:var(--sub);font-size:13px">아직 예약한 작업이 없어요. 예: “매일 8시 오늘 브리핑”, “1시간마다 이 사이트 공지 확인”</p>';
+  j.items.forEach(t=>{ const d=document.createElement('div'); d.className='schi'; const run=j.running.includes(t.id);
+    const ai=(CLOUD.find(e=>e.key===t.model)||{label:t.model}).label;
+    d.innerHTML=`<input type="checkbox" ${t.enabled===false?'':'checked'} title="켜기·끄기"><div class="t"><b></b><span>${esc(whenText(t))} · ${esc(ai)}${run?' · <b style="display:inline;color:var(--accent)">실행 중</b>':''}${t.last_done?` · 마지막 ${new Date(t.last_done*1000).toLocaleString('ko-KR',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'})}${t.last_ok===false?' (실패)':''}`:''}</span></div>
+      ${t.last_conv?'<button class="pbtn sv">결과</button>':''}<button class="pbtn sr">지금</button><button class="pbtn se">수정</button><button class="pbtn sd">삭제</button>`;
+    d.querySelector('b').textContent=t.title||t.prompt.slice(0,40);
+    d.querySelector('input').onchange=async e=>{ await api('/api/schedules',{method:'POST',body:JSON.stringify({task:{...t,enabled:e.target.checked}})}); };
+    const sv=d.querySelector('.sv'); if(sv) sv.onclick=()=>{ $('#schSheet').classList.remove('show'); setKind(t.folder?'code':'chat',true); openConv(t.last_conv); };
+    d.querySelector('.sr').onclick=async()=>{ await api('/api/schedules',{method:'POST',body:JSON.stringify({action:'run',id:t.id})}); toast('지금 실행해요. 끝나면 알려 드릴게요'); drawSched(); };
+    d.querySelector('.se').onclick=()=>schForm(t);
+    d.querySelector('.sd').onclick=async()=>{ if(!confirm('이 예약 작업을 지울까요? (이미 만든 결과 대화는 남아요)')) return; await api('/api/schedules',{method:'POST',body:JSON.stringify({action:'delete',id:t.id})}); drawSched(); };
+    box.appendChild(d); });
+  if(!edit) schForm(null); }
+function schForm(t){ t=t||{every:'daily',time:'08:00',days:[0,1,2,3,4],minutes:60,model:(CLOUD.find(e=>hasModel(e.key))||{key:'cloud:meeting'}).key};
+  const f=$('#schForm'); const opts=CLOUD.filter(e=>hasModel(e.key)||e.key===t.model).map(e=>`<option value="${e.key}"${e.key===t.model?' selected':''}>${e.label}</option>`).join('');
+  f.innerHTML=`<div class="insl" style="margin-top:14px">${t.id?'예약 수정':'새 예약'}</div>
+    <input id="schTitle" placeholder="이름 (예: 아침 브리핑)" style="margin-bottom:6px">
+    <textarea id="schPrompt" class="inst" rows="3" placeholder="할 일 (예: 오늘 브리핑해줘: 날씨, 주요 뉴스 5개, 오늘 일정)"></textarea>
+    <div class="schf"><span>반복</span><select id="schEvery"><option value="daily">매일</option><option value="weekly">요일마다</option><option value="interval">간격마다</option></select>
+      <span class="sw-t">시각</span><input type="time" id="schTime">
+      <span class="sw-d">요일</span><div class="days sw-d">${DAYN.map((n,i)=>`<label><input type="checkbox" value="${i}"> ${n}</label>`).join('')}</div>
+      <span class="sw-i">간격</span><div class="sw-i"><input type="number" id="schMin" min="5" step="5" style="width:80px"> 분</div>
+      <span>AI</span><select id="schModel">${opts}</select>
+      <span>폴더</span><label style="font-size:12.5px"><input type="checkbox" id="schFolder" ${t.folder?'checked':''} ${folder||t.folder?'':'disabled'}> 작업 폴더에서 (${esc(prettyPath(t.folder||folder||'없음'))})</label></div>
+    <div class="prow">${t.id?'<button class="pbtn" id="schNew">새로 만들기</button>':''}<button class="pbtn pri" id="schSave">${t.id?'수정 저장':'예약하기'}</button></div>`;
+  $('#schTitle').value=t.title||''; $('#schPrompt').value=t.prompt||''; $('#schEvery').value=t.every; $('#schTime').value=t.time||'08:00'; $('#schMin').value=t.minutes||60;
+  f.querySelectorAll('.days input').forEach(c=>c.checked=(t.days||[]).includes(+c.value));
+  const sw=()=>{ const v=$('#schEvery').value; f.querySelectorAll('.sw-t').forEach(x=>x.style.display=v==='interval'?'none':''); $('#schTime').style.display=v==='interval'?'none':'';
+    f.querySelectorAll('.sw-d').forEach(x=>x.style.display=v==='weekly'?'':'none'); f.querySelectorAll('.sw-i').forEach(x=>x.style.display=v==='interval'?'':'none'); };
+  $('#schEvery').onchange=sw; sw();
+  const nb=$('#schNew'); if(nb) nb.onclick=()=>schForm(null);
+  $('#schSave').onclick=async()=>{ const task={...t,title:$('#schTitle').value.trim(),prompt:$('#schPrompt').value.trim(),every:$('#schEvery').value,time:$('#schTime').value||'08:00',
+      days:[...f.querySelectorAll('.days input:checked')].map(c=>+c.value),minutes:Math.max(5,+$('#schMin').value||60),model:$('#schModel').value,
+      folder:$('#schFolder').checked?(t.folder||folder):'',enabled:t.enabled!==false};
+    if(task.model==='cloud:meeting'){ task.team=mainTeam(); task.models={...(CSET.current||{})}; task.effort={...(CSET.effort_current||{})}; }
+    if(task.every==='weekly'&&!task.days.length){ toast('요일을 하나 이상 골라 주세요'); return; }
+    const r=await (await api('/api/schedules',{method:'POST',body:JSON.stringify({task})})).json(); if(!r.ok){ toast(r.error||'저장하지 못했어요'); return; }
+    toast(t.id?'수정했어요':'예약했어요. NEO가 켜져 있는 동안 실행돼요'); drawSched(); }; }
+async function schedPoll(){ try{ const j=await (await api('/api/schedules')).json(); const seen={}; j.items.forEach(t=>seen[t.id]=t.last_done||0);
+  if(SCHED_SEEN) j.items.forEach(t=>{ if((t.last_done||0)>(SCHED_SEEN[t.id]||0)){ toast(`예약 작업 ‘${t.title||t.prompt.slice(0,20)}’이 끝났어요`); loadConvs(); } });
+  SCHED_SEEN=seen; }catch(e){} }
+setInterval(schedPoll,30000); schedPoll();
+
 /* ---------------- 지침 · 기억 ---------------- */
 async function openIns(focusProject){ $('#setSheet').classList.remove('show');
   const j=await (await api('/api/instructions?folder='+encodeURIComponent(folder||''))).json();
   $('#insGlobal').value=j.global||''; $('#insMemory').value=j.memory||''; $('#insProject').value=j.project||'';
   $('#insProjWrap').style.display=folder?'':'none'; $('#insProjFile').textContent=j.project_file?'— '+prettyPath(j.project_file):'';
   $('#insSheet').classList.add('show'); (focusProject&&folder?$('#insProject'):$('#insGlobal')).focus(); }
-$('#insBtn').onclick=()=>openIns(false); $('#insCancel').onclick=()=>$('#insSheet').classList.remove('show');
+$('#insBtn').onclick=()=>openIns(false); $('#useBtn').onclick=openUsage; $('#schBtn').onclick=openSched; $('#insCancel').onclick=()=>$('#insSheet').classList.remove('show');
 $('#insSave').onclick=async()=>{ const b={global:$('#insGlobal').value, memory:$('#insMemory').value}; if(folder){ b.folder=folder; b.project=$('#insProject').value; }
   const r=await (await api('/api/instructions',{method:'POST',body:JSON.stringify(b)})).json(); $('#insSheet').classList.remove('show'); toast(r.ok?'저장했어요. 다음 답변부터 적용돼요':'저장하지 못했어요'); };
 
@@ -1233,10 +1351,14 @@ function drawPaneAI(k){ const P=PANES[k]; paneDefaults(k); const box=paneEl(k).q
   const eff=w=>{ const l=((CSET&&CSET.effort_choices||{})[w]||{})[P.models[w]]||[]; return l.length?sel('pm-e',l,P.effort[w]||'auto',AIW[w].n+' 사고 수준'):''; };
   let h=sel('pm-ai',opts,P.model,'이 창에서 쓸 AI');
   if(P.model==='cloud:meeting'){ const who=['claude','codex','gemini','liner'].filter(w=>NET.agents&&NET.agents[w]);
+    if(presets().length) h+='<select class="pm-pre" title="팀 프리셋 적용"><option value="">프리셋…</option>'+presets().map((p,i)=>`<option value="${i}">${esc(p.name)}</option>`).join('')+'</select>';
+    h+='<button class="dp-b2 pm-psave" title="이 창의 팀을 프리셋으로 저장">+저장</button>';
     h+='<div class="dp-team">'+who.map(w=>`<span class="dp-mem${P.team.includes(w)?'':' off'}" data-w="${w}"><i style="background:${AIW[w].c}" title="눌러서 팀에 넣기·빼기">${AIW[w].i}</i>${mdl(w)}${eff(w)}</span>`).join('')+'</div>'; }
   else if(isCloud(P.model)){ const w=P.model.slice(6); if(AIW[w]&&CSET&&CSET.choices&&CSET.choices[w]) h+=`<span class="dp-mem" data-w="${w}">${mdl(w)}${eff(w)}</span>`; }
   box.innerHTML=h;
   box.querySelector('.pm-ai').onchange=e=>{ P.model=e.target.value; drawPaneAI(k); };
+  const pp=box.querySelector('.pm-pre'); if(pp) pp.onchange=e=>{ const pr=presets()[+e.target.value]; if(!pr) return; P.team=[...(pr.team||P.team)]; Object.assign(P.models,pr.models||{}); Object.assign(P.effort,pr.effort||{}); drawPaneAI(k); toast(`‘${pr.name}’ 팀으로 바꿨어요`); };
+  const ps=box.querySelector('.pm-psave'); if(ps) ps.onclick=async()=>{ await addPreset(P.team,P.models,P.effort); drawPaneAI(k); };
   box.querySelectorAll('.dp-mem').forEach(sp=>{ const w=sp.dataset.w;
     const m=sp.querySelector('.pm-m'); if(m) m.onchange=e=>{ P.models[w]=e.target.value; const ids=(((CSET.effort_choices||{})[w]||{})[e.target.value]||[]).map(x=>x[0]); if(!ids.includes(P.effort[w])) P.effort[w]='auto'; drawPaneAI(k); };
     const f=sp.querySelector('.pm-e'); if(f) f.onchange=e=>{ P.effort[w]=e.target.value; };
@@ -1479,7 +1601,7 @@ async function refreshCSet(){ try{ CSET=await (await api('/api/settings')).json(
 const shortModel=(k,id)=>{ const c=((CSET&&CSET.choices&&CSET.choices[k])||[]).find(x=>x[0]===id); return c?c[1].replace(/\s*\(.*\)\s*$/,''):id; };
 const effName=(k,m,e)=>{ const l=((CSET.effort_choices||{})[k]||{})[m]||[]; const f=l.find(x=>x[0]===e); return f?f[1]:'자동'; };
 function drawMeta(){ if(!composer) return; const box=composer.querySelector('.cmeta'); if(!box) return;
-  const who = model==='cloud:meeting' ? ['claude','codex','gemini','liner'].filter(k=>NET.agents&&NET.agents[k]) : (isCloud(model)?[model.slice(6)]:[]);
+  const who = model==='cloud:meeting' ? mainTeam() : (isCloud(model)?[model.slice(6)]:[]);
   if(!who.length||!CSET||!CSET.current){ box.innerHTML=''; box.style.display='none'; return; }
   box.style.display='';
   if(model==='cloud:meeting'){   // Nexus: 한 줄 요약 버튼 → 누르면 팀 전체를 고르는 드롭다운
@@ -1523,13 +1645,20 @@ function openNexusMenu(btn,who){ let m=$('#metaMenu'); if(m){ const same=m.datas
   m=document.createElement('div'); m.id='metaMenu'; m.className='localmenu metamenu nxmenu'; m.dataset.k='nexus';
   const draw=()=>{ const eco=!!(CSET&&CSET.eco);
     m.innerHTML=`<div class="nx-mode"><button class="${eco?'':'on'}" data-eco="0"><b>Full</b><span>모든 AI가 한꺼번에 · 크레딧 많이 씀</span></button><button class="${eco?'on':''}" data-eco="1"><b>🌿 Eco</b><span>역할을 나눠서 · 크레딧 절약</span></button></div>`
-      +'<div class="lmh">Nexus 팀 · 모델과 사고 수준</div>'+who.map(k=>{ const cur=CSET.current[k], eff=(CSET.effort_current||{})[k]||'auto', lv=((CSET.effort_choices||{})[k]||{})[cur]||[];
-      return `<div class="nx-row" data-k="${k}"><div class="nx-who"><i style="background:${AIW[k].c}">${AIW[k].i}</i><b>${AIW[k].n}</b></div>
+      +'<div class="lmh">팀 프리셋</div><div class="nx-pre" style="display:flex;gap:5px;flex-wrap:wrap;padding:0 8px 6px">'+presets().map((p,i)=>`<button class="pbtn nx-p" data-i="${i}" title="눌러서 적용 · 길게 누르면 삭제">${esc(p.name)}</button>`).join('')+'<button class="pbtn nx-padd">+ 지금 팀 저장</button></div>'
+      +'<div class="lmh">Nexus 팀 · 아이콘을 눌러 넣고 빼기</div>'+who.map(k=>{ const cur=CSET.current[k], eff=(CSET.effort_current||{})[k]||'auto', lv=((CSET.effort_choices||{})[k]||{})[cur]||[], inT=mainTeam().includes(k);
+      return `<div class="nx-row" data-k="${k}" style="${inT?'':'opacity:.45'}"><div class="nx-who" style="cursor:pointer" title="팀에 넣기·빼기"><i style="background:${AIW[k].c}">${AIW[k].i}</i><b>${AIW[k].n}</b></div>
         <select class="nx-sel nx-m" aria-label="${AIW[k].n} 모델">${(CSET.choices[k]||[]).map(([id,lab])=>`<option value="${esc(id)}" ${id===cur?'selected':''}>${esc(lab)}</option>`).join('')}</select>
         <select class="nx-sel nx-e" aria-label="${AIW[k].n} 사고 수준">${lv.map(([id,lab])=>`<option value="${esc(id)}" ${id===eff?'selected':''}>${esc(lab)}</option>`).join('')}</select></div>`; }).join('')
       +'<div class="mm-foot">사고 수준이 높을수록 깊게 생각하지만 느리고 사용량을 더 써요 · AI 추가·삭제는 설정에서</div>';
     m.querySelectorAll('.nx-mode button').forEach(b=>b.onclick=async()=>{ const v=b.dataset.eco==='1'; CSET.eco=v; draw(); drawMeta();
       toast(v?'Eco: 역할을 나눠 크레딧을 아껴요':'Full: 모든 AI가 한꺼번에 일해요'); await api('/api/ai/prefs',{method:'POST',body:JSON.stringify({eco:v})}); });
+    m.querySelectorAll('.nx-p').forEach(b=>{ let tm; const pr=presets()[+b.dataset.i];
+      b.onpointerdown=()=>{ tm=setTimeout(async()=>{ tm=null; if(confirm(`‘${pr.name}’ 프리셋을 지울까요?`)){ await savePresets(presets().filter(x=>x!==pr)); draw(); } },700); };
+      b.onpointerup=async()=>{ if(!tm) return; clearTimeout(tm); await applyPresetMain(pr); draw(); drawMeta(); }; });
+    m.querySelector('.nx-padd').onclick=async()=>{ await addPreset(mainTeam(),CSET.current||{},CSET.effort_current||{}); draw(); };
+    m.querySelectorAll('.nx-who').forEach(el=>el.onclick=async()=>{ const k=el.parentElement.dataset.k; let t=mainTeam(); t=t.includes(k)?t.filter(x=>x!==k):t.concat(k); if(!t.length) return toast('한 명은 남겨 주세요');
+      CSET.main_team=t; draw(); drawMeta(); await api('/api/settings',{method:'POST',body:JSON.stringify({main_team:t})}); });
     m.querySelectorAll('.nx-row').forEach(r=>{ const k=r.dataset.k;
       r.querySelector('.nx-m').onchange=async e=>{ await setAIModel(k,e.target.value); draw(); };
       r.querySelector('.nx-e').onchange=e=>setAIEffort(k,e.target.value,e.target.selectedOptions[0].textContent); });

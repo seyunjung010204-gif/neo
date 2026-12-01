@@ -698,7 +698,8 @@ SYNTH_PROMPT = """{ctx}
 - 공통된 내용은 믿고, 서로 다른 내용은 근거·출처가 확실한 쪽을 택하거나 직접 웹 검색으로 확인한다. 틀린 내용은 버린다.
 - 각 답변의 좋은 점(정확한 숫자, 출처, 빠뜨린 관점)을 모두 합쳐 사용자에게 줄 **최종 답 하나**를 한국어로 쓴다. 회의 과정 설명으로 시작하지 말고 바로 답한다. 출처 링크는 유지한다.
 - 도구(검색·읽기)를 쓰기 전후에 진행 상황 문장을 쓰지 않는다. 출력은 최종 답 본문만.
-- 맨 끝에 한 줄: `> 회의 메모: ` 뒤에 누가 무엇을 보탰는지, 의견이 갈린 점이 있으면 무엇인지.
+- 끝에서 두 번째 줄: `> 회의 메모: ` 뒤에 누가 무엇을 보탰는지, 의견이 갈린 점이 있으면 무엇인지.
+- 맨 끝 줄: `> 합의: ` 뒤에 '모두 동의' · '대체로 동의' · '의견 갈림' 중 하나를 쓰고, 다르게 본 AI가 있으면 괄호 안에 누구와 무엇인지 짧게.
 {hist}[사용자 질문]
 {text}
 
@@ -1880,6 +1881,15 @@ class H(BaseHTTPRequestHandler):
                                        for m in tags.get("models", [])])
             except Exception:
                 return self.send_json([])
+        if p == "/api/schedules":
+            return self.send_json({"items": sched_load(), "running": sorted(_SCHED_RUNNING)})
+        if p == "/api/usage":
+            try:
+                u = json.loads((cloud.SETTINGS.parent / "usage.json").read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                u = {}
+            cool = {w: int(t - time.time()) for w, t in cloud.COOL.items() if t > time.time()}
+            return self.send_json({"days": u, "cool": cool, "today": time.strftime("%Y-%m-%d")})
         if p == "/api/instructions":
             q = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
             folder = os.path.expanduser((q.get("folder") or [""])[0])
@@ -2171,6 +2181,31 @@ class H(BaseHTTPRequestHandler):
                 return self.send_json({"items": []})
             out = ask_any(datamove.MEMORY_PROMPT.format(profile=profile_text(), text="\n\n".join(texts)[:30000]), timeout=240)
             return self.send_json({"items": datamove.extract_json_list(out)})
+        if self.path == "/api/schedules":
+            b = self.body()
+            lst = sched_load()
+            if b.get("action") == "delete":
+                lst = [x for x in lst if x.get("id") != b.get("id")]
+            elif b.get("action") == "run":
+                t = next((x for x in lst if x.get("id") == b.get("id")), None)
+                if t:
+                    t["last"] = time.time()
+                    threading.Thread(target=sched_run, args=(dict(t),), daemon=True).start()
+            elif isinstance(b.get("task"), dict):
+                t = b["task"]
+                keep = ("id", "title", "prompt", "every", "time", "days", "minutes", "model", "team", "models", "effort", "folder", "enabled")
+                t = {k: t[k] for k in keep if k in t}
+                if not (t.get("prompt") or "").strip():
+                    return self.send_json({"ok": False, "error": "할 일을 적어 주세요"})
+                old = next((x for x in lst if x.get("id") == t.get("id")), None)
+                if old:
+                    old.update(t)
+                else:
+                    t["id"] = "t" + format(int(time.time() * 1000), "x")
+                    t["last"] = time.time()      # 만든 직후 바로 돌지 않게 (다음 시각·간격부터)
+                    lst.append(t)
+            sched_save(lst)
+            return self.send_json({"ok": True, "items": lst})
         if self.path == "/api/instructions":
             b = self.body()
             CONFIG.mkdir(parents=True, exist_ok=True)
@@ -2426,7 +2461,7 @@ class H(BaseHTTPRequestHandler):
                         nm[k] = str(body["naver_map"][k] or "").strip()
                 st["naver_map"] = nm
                 cloud._GEO.clear()
-            st.update({k: v for k, v in body.items() if k in ("city", "models", "effort", "always_meeting", "assistant_name")})
+            st.update({k: v for k, v in body.items() if k in ("city", "models", "effort", "always_meeting", "assistant_name", "team_presets", "main_team")})
             if not st.get("city"):
                 st.pop("city", None)
             cloud.SETTINGS.write_text(json.dumps(st, ensure_ascii=False, indent=1), encoding="utf-8")
@@ -2704,6 +2739,126 @@ class H(BaseHTTPRequestHandler):
             self.emit({"error": str(e)})
 
 
+# ------------------------------------------------------------------ 예약·반복 작업
+# NEO 가 켜져 있는 동안 정한 시각(매일·요일)이나 간격마다 서브 에이전트처럼 질문을 실행하고, 결과를 [예약] 대화로 남긴다.
+SCHED = cloud.SETTINGS.parent / "schedules.json"
+_SCHED_RUNNING = set()
+_SCHED_LOCK = threading.Lock()
+
+
+def sched_load():
+    try:
+        return json.loads(SCHED.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+
+
+def sched_save(lst):
+    SCHED.write_text(json.dumps(lst, ensure_ascii=False, indent=1), encoding="utf-8")
+
+
+def sched_due(t, now):
+    if not t.get("enabled", True):
+        return False
+    last = float(t.get("last") or 0)
+    if t.get("every") == "interval":
+        return now - last >= max(5, int(t.get("minutes") or 60)) * 60
+    try:
+        hh, mm = [int(x) for x in str(t.get("time") or "08:00").split(":")[:2]]
+    except ValueError:
+        return False
+    lt = time.localtime(now)
+    target = time.mktime((lt.tm_year, lt.tm_mon, lt.tm_mday, hh, mm, 0, 0, 0, -1))
+    if t.get("every") == "weekly" and lt.tm_wday not in (t.get("days") or []):
+        return False
+    # 정한 시각이 지났고 오늘 아직 안 했으면 실행 (NEO 를 늦게 켰으면 3시간 안까지만 따라잡는다)
+    return target <= now < target + 3 * 3600 and last < target
+
+
+def sched_run(t):
+    """예약 작업 하나를 이 NEO 서버의 /api/chat 으로 실행하고 결과를 대화로 저장한다."""
+    with _SCHED_LOCK:
+        if t["id"] in _SCHED_RUNNING:
+            return
+        _SCHED_RUNNING.add(t["id"])
+    cid = "sch" + format(int(time.time() * 1000), "x")
+    folder = os.path.expanduser(t.get("folder") or "")
+    body = {"model": t.get("model") or "cloud:meeting", "conv": cid, "kind": "code" if folder else "chat", "folder": folder,
+            "tools": bool(folder), "skill": "", "messages": [{"role": "user", "content": t.get("prompt") or ""}],
+            "team": t.get("team") or None, "ai_models": t.get("models") or {}, "ai_effort": t.get("effort") or {}}
+    ai = {"role": "assistant", "content": "", "parts": []}
+    parts, cur, tools = ai["parts"], None, {}
+    try:
+        req = urllib.request.Request(f"http://127.0.0.1:{PORT}/api/chat", data=json.dumps(body).encode(),
+                                     headers={"Content-Type": "application/json"})
+        with urllib.request.urlopen(req, timeout=3600) as r:
+            for raw in r:
+                line = raw.decode("utf-8", "replace").strip()
+                if not line:
+                    continue
+                try:
+                    j = json.loads(line)
+                except ValueError:
+                    continue
+                if j.get("error"):
+                    ai["error"] = j["error"] if isinstance(j["error"], str) else json.dumps(j["error"], ensure_ascii=False)
+                elif j.get("tool_start"):
+                    cur = None
+                    pt = {"type": "tool", "name": j["tool_start"].get("name"), "args": j["tool_start"].get("args"), "output": None, "files": []}
+                    parts.append(pt)
+                    tools[j["tool_start"].get("id") or "_"] = pt
+                elif j.get("tool_end"):
+                    pt = tools.get(j["tool_end"].get("id") or "_")
+                    if pt:
+                        pt.update(secs=j["tool_end"].get("secs"), output=j["tool_end"].get("output"), files=j["tool_end"].get("files") or [])
+                elif j.get("badge"):
+                    parts.append({"type": "badge", "text": j["badge"]})
+                elif j.get("replace"):
+                    if not cur:
+                        cur = {"type": "text", "text": ""}
+                        parts.append(cur)
+                    cur["text"] = j["replace"]
+                if (j.get("message") or {}).get("content"):
+                    if not cur:
+                        cur = {"type": "text", "text": ""}
+                        parts.append(cur)
+                    cur["text"] += j["message"]["content"]
+    except Exception as e:
+        ai["error"] = f"예약 작업을 실행하지 못했어요: {e}"
+    finally:
+        with _SCHED_LOCK:
+            _SCHED_RUNNING.discard(t["id"])
+    ai["content"] = "\n\n".join(x["text"] for x in parts if x["type"] == "text")
+    conv = {"id": cid, "title": f"[예약] {t.get('title') or (t.get('prompt') or '')[:30]} · {time.strftime('%m/%d %H:%M')}",
+            "kind": body["kind"], "model": body["model"], "folder": folder, "updated": time.time(),
+            "messages": [{"role": "user", "content": body["messages"][0]["content"], "display": body["messages"][0]["content"]}, ai]}
+    (DATA / f"{cid}.json").write_text(json.dumps(conv, ensure_ascii=False), encoding="utf-8")
+    lst = sched_load()
+    for x in lst:
+        if x.get("id") == t["id"]:
+            x.update(last_conv=cid, last_ok=not ai.get("error"), last_done=time.time())
+    sched_save(lst)
+
+
+def sched_loop():
+    time.sleep(20)
+    while True:
+        try:
+            now = time.time()
+            lst = sched_load()
+            changed = False
+            for t in lst:
+                if t.get("id") not in _SCHED_RUNNING and sched_due(t, now):
+                    t["last"] = now
+                    changed = True
+                    threading.Thread(target=sched_run, args=(dict(t),), daemon=True).start()
+            if changed:
+                sched_save(lst)
+        except Exception:
+            pass
+        time.sleep(30)
+
+
 if __name__ == "__main__":
     for _try in range(60):        # 업데이트로 다시 켜질 때: 예전 서버가 포트를 놓을 때까지 잠깐 기다린다
         try:
@@ -2731,6 +2886,7 @@ if __name__ == "__main__":
                 pass
             time.sleep(1200)
     threading.Thread(target=_model_watch, daemon=True).start()
+    threading.Thread(target=sched_loop, daemon=True).start()
     print(f"Local Claude 실행 중 → http://localhost:{PORT}  (종료: Ctrl+C)")
     import atexit
     atexit.register(devserver.stop_all)

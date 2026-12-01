@@ -879,9 +879,45 @@ def _cmd(who, prompt, work, edit, images, outfile):
     raise ValueError(who)
 
 
+_USE_LOCK = threading.Lock()
+
+
+def usage_add(who, secs, ok, limited=False):
+    """AI별 사용 기록 (날짜별 호출 수·시간·실패·한도 걸림). 설정 → 사용량 에서 본다."""
+    with _USE_LOCK:
+        f = SETTINGS.parent / "usage.json"
+        try:
+            u = json.loads(f.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            u = {}
+        day = datetime.now().strftime("%Y-%m-%d")
+        r = u.setdefault(day, {}).setdefault(who, {"runs": 0, "secs": 0, "fails": 0, "limited": 0})
+        r["runs"] += 1
+        r["secs"] = round(r["secs"] + secs, 1)
+        r["fails"] += 0 if ok else 1
+        r["limited"] += 1 if limited else 0
+        for d in sorted(u)[:-30]:        # 30일치만 보관
+            u.pop(d)
+        try:
+            f.write_text(json.dumps(u, ensure_ascii=False), encoding="utf-8")
+        except OSError:
+            pass
+
+
 def run_agent(who, prompt, work, edit=False, images=None, on_event=None, timeout=600, stop=None, _retry=True):
     """AI 하나를 실행하고 최종 답변 텍스트를 돌려준다. 요금제에서 막힌 모델이면 기억해 두고 다음 모델로 한 번 더 시도한다.
     on_event(kind, data): 'text'(스트리밍 조각) · 'step'(검색·명령·파일 수정 등 진행 표시)."""
+    t0 = time.time()
+    try:
+        out = _run_agent_retry(who, prompt, work, edit, images, on_event, timeout, stop, _retry)
+        usage_add(who, time.time() - t0, True)
+        return out
+    except Exception as e:
+        usage_add(who, time.time() - t0, False, bool(re.search(r"429|rate.?limit|usage.?limit|quota|limit reached|too many requests|사용량|한도", str(e), re.I)))
+        raise
+
+
+def _run_agent_retry(who, prompt, work, edit=False, images=None, on_event=None, timeout=600, stop=None, _retry=True):
     try:
         return _run_agent(who, prompt, work, edit, images, on_event, timeout, stop)
     except RuntimeError as e:
@@ -890,7 +926,7 @@ def run_agent(who, prompt, work, edit=False, images=None, on_event=None, timeout
             providers.block_model(who, bad)
             if model_of(who) and model_of(who) != bad:
                 (on_event or (lambda *a: None))("step", f"{bad} 모델은 이 요금제에서 쓸 수 없어 {model_of(who)}(으)로 바꿔 다시 시도합니다")
-                return run_agent(who, prompt, work, edit, images, on_event, timeout, stop, _retry=False)
+                return _run_agent_retry(who, prompt, work, edit, images, on_event, timeout, stop, _retry=False)
         raise
 
 
