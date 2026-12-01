@@ -865,7 +865,8 @@ def _cmd(who, prompt, work, edit, images, outfile):
     if who == "gemini":
         if providers.gemini_is_agy():
             c = [*providers.launch(BIN["gemini"]), "-p", prompt, "--output-format", "stream-json", "--model", gemini_model(edit),
-                 "--disable-slash-commands"] + (["--mode", "accept-edits"] if edit else ["--sandbox"])
+                 "--disable-slash-commands"] + (["--mode", "accept-edits"] if edit else [] if osutil.WIN else ["--sandbox"])
+            # 윈도우 샌드박스는 Windows 11 24H2 이상에서만 돼서 빼고, 질문 모드는 명령 실행 허락 없이(기본 모드) 돌린다.
         else:     # 공식 Gemini CLI (윈도우·맥 공통, npm @google/gemini-cli)
             c = [*providers.launch(BIN["gemini"]), "-p", prompt, "--output-format", "stream-json", "-m", model_of("gemini")] + \
                 (["--approval-mode", "auto_edit"] if edit else [])

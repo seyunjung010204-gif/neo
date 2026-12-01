@@ -74,7 +74,10 @@ def bin_of(who):
         return osutil.which("codex", "/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex", "/opt/homebrew/bin/codex",
                             os.path.join(os.environ.get("LOCALAPPDATA", ""), "Programs", "codex", "codex.exe"))
     if who == "gemini":
-        return osutil.which("agy", "/opt/homebrew/bin/agy", str(HOME / ".local/bin/agy")) or osutil.which("gemini")
+        # Google 이 개인 계정용 옛 Gemini CLI(npm @google/gemini-cli)를 막았다("no longer supported ... migrate to Antigravity").
+        # → 맥·윈도우 모두 Antigravity CLI(agy)만 쓴다. 옛 CLI만 있으면 '설치 안 됨'으로 보여 [설치하기]로 agy 를 깔게 한다.
+        return osutil.which("agy", "/opt/homebrew/bin/agy", str(HOME / ".local/bin/agy"),
+                            os.path.join(os.environ.get("LOCALAPPDATA", ""), "agy", "bin", "agy.exe"))
     return None
 
 
@@ -320,8 +323,9 @@ INSTALL = {
     "codex": {"mac": "brew install --cask codex || echo 'Homebrew가 없으면 https://developers.openai.com/codex 에서 설치해 주세요'",
               # 윈도우: 공식 스크립트는 기본 PowerShell 5.1 에서 'OSArchitecture' 오류 → npm.cmd 로 설치 (ps1 실행 정책도 피함)
               "win": "$npm = (Get-Command npm.cmd -ErrorAction SilentlyContinue).Source; if (-not $npm -and (Test-Path \"$env:ProgramFiles\\nodejs\\npm.cmd\")) { $npm = \"$env:ProgramFiles\\nodejs\\npm.cmd\" }; if ($npm) { & $npm install -g @openai/codex; Write-Host ''; Write-Host '끝났어요. 이 창을 닫고 NEO에서 [내 계정으로 로그인]을 눌러 주세요.' } else { Write-Host 'Node.js 를 먼저 설치할게요. 끝나면 이 창을 닫고 NEO에서 다시 [설치하기]를 눌러 주세요.'; winget install -e --id OpenJS.NodeJS.LTS --accept-source-agreements --accept-package-agreements }"},
-    "gemini": {"mac": "npm install -g @google/gemini-cli || echo 'Node.js(https://nodejs.org)를 먼저 설치해 주세요'",
-               "win": "$npm = (Get-Command npm.cmd -ErrorAction SilentlyContinue).Source; if (-not $npm -and (Test-Path \"$env:ProgramFiles\\nodejs\\npm.cmd\")) { $npm = \"$env:ProgramFiles\\nodejs\\npm.cmd\" }; if ($npm) { & $npm install -g @google/gemini-cli; Write-Host ''; Write-Host '끝났어요. 이 창을 닫고 NEO에서 [내 계정으로 로그인]을 눌러 주세요.' } else { Write-Host 'Node.js 를 먼저 설치할게요. 끝나면 이 창을 닫고 NEO에서 다시 [설치하기]를 눌러 주세요.'; winget install -e --id OpenJS.NodeJS.LTS --accept-source-agreements --accept-package-agreements }"},
+    "gemini": {"mac": "brew install --cask antigravity-cli || curl -fsSL https://antigravity.google/cli/install.sh | bash",
+               "win": "Write-Host 'Google Antigravity CLI(Gemini) 를 설치할게요...'; irm https://antigravity.google/cli/install.ps1 | iex; "
+                      "Write-Host ''; Write-Host '끝났어요. 이 창을 닫고 NEO에서 [내 계정으로 로그인]을 눌러 주세요.'"},
 }
 
 

@@ -1,1 +1,1 @@
-{"version": "1.0.21", "date": "2026-12-01", "notes": ["고침: 윈도우에서 Gemini가 바로 '응답 실패'로 빠지던 문제 (작업 폴더 신뢰 확인에 막히던 것)"]}
+{"version": "1.0.22", "date": "2026-12-01", "notes": ["바뀜: Google이 옛 Gemini CLI 개인 로그인을 막아서, 윈도우도 맥처럼 Google Antigravity CLI로 Gemini를 써요. 설정 → AI 연결에서 Gemini [설치하기] → [내 계정으로 로그인]을 한 번 해 주세요."]}
