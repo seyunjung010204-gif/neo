@@ -1309,6 +1309,13 @@ class CloudRun:
             checkers = pick_helpers(checkers, "check", 1)
         if not checkers or not worth_checking(answer) or self.stop.is_set():
             return answer
+        # 끝의 '> 회의 메모'·'> 합의' 줄은 회의 과정 설명이라 사실 검증 대상이 아니다 (불필요한 '수정 필요'→다시 쓰기를 막아 빨라진다)
+        lines = answer.rstrip().split("\n")
+        tail = []
+        while lines and re.match(r"^\s*>\s*(회의 메모|합의)\s*[:：]", lines[-1] or "") or (lines and not lines[-1].strip() and tail):
+            tail.insert(0, lines.pop())
+        full, answer = answer, "\n".join(lines).rstrip()
+        tail_txt = ("\n\n" + "\n".join(t for t in tail if t.strip())) if tail else ""
         self.emit({"badge": "사실 검증 중 · " + ", ".join(cloud.NAMES[w] for w in checkers) + "가 할루시네이션을 확인합니다"})
         res = self.parallel([((w, "사실 검증", FACTCHECK_PROMPT.format(ctx=ctx, name=cloud.NAMES[w], lead=cloud.NAMES[writer],
                                                                     text=text, answer=answer[:9000])), {"timeout": 240})
@@ -1316,22 +1323,23 @@ class CloudRun:
         done = [(w, r[0]) for w, r in zip(checkers, res) if r[1]]
         issues = [(w, o) for w, o in done if not o.lstrip("`* ").upper().startswith("OK")]
         if not done:
-            return answer
+            return full
         if not issues:
             self.emit({"badge": "사실 검증 통과 · " + ", ".join(cloud.NAMES[w] for w, _ in done) + " 확인"})
-            return answer
+            return full
         if self.stop.is_set():
-            return answer
+            return full
         checks = "\n\n".join(f"[{cloud.NAMES[w]}]\n{o}" for w, o in issues)
         _, fixed, ok = self.fallback([writer], "검증 반영", lambda w: CORRECT_PROMPT.format(ctx=ctx, name=cloud.NAMES[w], text=text,
                                                                                          answer=answer[:9000], checks=checks[:9000]), timeout=400)
         if ok and fixed.strip():
+            fixed = re.sub(r"(\n\s*>\s*(회의 메모|합의)\s*[:：][^\n]*)+\s*$", "", fixed.rstrip()) + tail_txt
             self.emit({"replace": fixed})
             self.emit({"badge": "사실 검증 반영 완료"})
             return fixed
-        return answer
+        return full
 
-    def parallel(self, jobs, grace=None, min_jobs=3):
+    def parallel(self, jobs, grace=None, min_jobs=3, adaptive=False):
         """여러 AI를 동시에 실행. grace 초가 주어지면, 하나만 남았을 때 그만큼만 더 기다리고 넘어간다."""
         res = [(f"[오류] 시간 안에 답하지 못해 제외했습니다", False)] * len(jobs)
         done = threading.Semaphore(0)
@@ -1346,9 +1354,13 @@ class CloudRun:
         ts = [threading.Thread(target=lambda cx, i, j: cx.run(go, i, j), args=(contextvars.copy_context(), i, j), daemon=True)
               for i, j in enumerate(jobs)]
         [t.start() for t in ts]
+        t0 = time.time()
         for k in range(len(ts)):
             last = grace and len(ts) >= min_jobs and k == len(ts) - 1
-            if not done.acquire(timeout=grace if last else None):
+            # 마지막 한 AI만 남으면: 지금까지 걸린 시간만큼만 더 기다린다 (최소 15초, 최대 grace).
+            # 빠른 질문에서 느린 한 AI 때문에 1분씩 기다리던 것을 줄인다. 나머지 AI들의 답으로 품질은 유지된다.
+            wait = (min(grace, max(15, time.time() - t0)) if adaptive else grace) if last else None
+            if not done.acquire(timeout=wait):
                 [e.set() for e in stops]          # 늦은 AI 중단 → 카드에 '제외' 표시
                 done.acquire(timeout=5)
                 break
@@ -1486,7 +1498,7 @@ class CloudRun:
             jobs = [((w, "의견", ASK_PROMPT.format(ctx=ctx, name=cloud.NAMES[w], others=names(w), strength=cloud.STRENGTH[w],
                                                   hist=hist, text=text, imgs=imgs)), {"timeout": 300, "images": images})
                     for w in members]
-            res = self.parallel(jobs, grace=60)
+            res = self.parallel(jobs, grace=60, adaptive=True)
             good = [(w, r[0]) for w, r in zip(members, res) if r[1]]
             if not good:
                 if cloud.online(max_age=0):

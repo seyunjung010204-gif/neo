@@ -481,10 +481,19 @@ pre.diff .dc{color:#7a6ff0}pre.diff .dh{color:var(--text2,#888)}pre.diff .df{fon
 .conv.active.running .ct::after{background:#fff}
 @keyframes pulse{50%{opacity:.25}}
 /* 오른쪽 서랍: 사이드 채팅 · 터미널 */
-.drawer{position:absolute;top:0;right:0;bottom:0;width:min(420px,92%);background:var(--bg);border-left:1px solid var(--fill2);display:none;flex-direction:column;z-index:30;box-shadow:-8px 0 24px rgba(0,0,0,.08)}
-.drawer.show{display:flex}
+.main.split{padding-right:var(--dw,0px)}
+.drawer{position:absolute;top:0;right:0;bottom:0;width:var(--dw,420px);background:var(--bg);border-left:1px solid var(--fill2);display:none;z-index:30;
+  grid-template-columns:1fr 1fr;grid-auto-rows:minmax(0,1fr);gap:0}
+.drawer.show{display:grid}
+.drawer.rows .dp{grid-column:1 / -1}
+.drawer .dp{border-right:1px solid var(--fill2)}
+.drawer .dp.wide{grid-column:1 / -1}
+.dr-grip{position:absolute;left:-4px;top:0;bottom:0;width:8px;cursor:col-resize;z-index:31}
+.dr-grip:hover,.dr-grip.on{background:linear-gradient(90deg,transparent 3px,var(--accent) 3px,var(--accent) 5px,transparent 5px)}
+.dr-lay{position:absolute;right:6px;bottom:6px;z-index:32;display:flex;gap:2px;background:var(--card);border-radius:8px;box-shadow:var(--shadow);padding:2px}
+.dr-lay button{font-size:11.5px;padding:3px 7px;border-radius:6px;color:var(--sub)}.dr-lay button.on{background:var(--fill2);color:var(--text)}
 .dp{display:none;flex-direction:column;min-height:0;border-bottom:1px solid var(--fill2)}
-.dp.open{display:flex}.dp.open:not(.fold){flex:1 1 0}
+.dp.open{display:flex}
 .dp.fold .dp-body{display:none}.dp.fold .car{transform:rotate(-90deg)}
 .dp-h{display:flex;align-items:center;gap:4px;padding:6px 8px;background:var(--fill);flex:none}
 .dp-t{display:flex;align-items:center;gap:6px;font-size:13px;font-weight:600;padding:3px 6px;border-radius:7px;color:var(--text)}
@@ -600,7 +609,8 @@ pre.diff .dc{color:#7a6ff0}pre.diff .dh{color:var(--text2,#888)}pre.diff .df{fon
     </div>
     <div class="scroll" id="scroll"><div id="view"></div></div>
     <div class="dock" id="dock"></div>
-    <div class="drawer" id="drawer">
+    <div class="drawer" id="drawer"><div class="dr-grip" title="끌어서 넓이 조절 (최대 화면 절반)"></div>
+      <div class="dr-lay"><button data-l="grid" title="2개 이상이면 위아래·격자로">격자</button><button data-l="rows" title="모두 위아래로 쌓기">위아래</button></div>
       <section class="dp" data-p="side">
         <div class="dp-h"><button class="dp-t" title="접기·펴기"><span class="car">▾</span>사이드 채팅</button><span class="dp-run"></span><button class="dp-b2 dp-new" title="새로 시작">새로</button><button class="dp-b2 dp-x" title="닫기">✕</button></div>
         <div class="dp-body"><div class="dp-ai"></div><div class="dp-v"></div>
@@ -1319,22 +1329,40 @@ $('#insSave').onclick=async()=>{ const b={global:$('#insGlobal').value, memory:$
 /* ---------------- 오른쪽 창: 사이드 채팅 · 서브 에이전트 · 터미널 (위아래로 함께, 먼저 연 창이 위) ---------------- */
 const PANES={side:{}, sub:{}, term:{}}; let PORDER=[];
 const paneEl=k=>document.querySelector(`.dp[data-p="${k}"]`);
-function layoutPanes(){ PORDER.forEach((k,i)=>paneEl(k).style.order=i);
+// 오른쪽 창 영역: 메인 화면을 밀어내고(겹치지 않음) 최대 절반까지. 3개면 먼저 연 창이 위 전체, 나머지 둘이 아래 나란히(격자)
+let DLAY=store.get('dlay','grid');
+function drawerWidth(){ const mw=$('.main').clientWidth, want=+store.get('dw',0)||Math.round(mw*(PORDER.length>=3?0.5:0.42));
+  return Math.max(320,Math.min(Math.round(mw*0.5),want)); }
+function layoutPanes(){ const dr=$('#drawer'), n=PORDER.length, w=drawerWidth();
+  $('.main').style.setProperty('--dw',w+'px'); $('.main').classList.toggle('split',n>0);
+  const rows=DLAY==='rows'||n<3||w<560; dr.classList.toggle('rows',rows);
+  PORDER.forEach((k,i)=>{ const el=paneEl(k); el.style.order=i; el.classList.toggle('wide',!rows&&i===0); });
+  // 접힌 창은 제목줄 높이만
+  const f=k=>paneEl(k).classList.contains('fold');
+  if(rows) dr.style.gridTemplateRows=PORDER.map(k=>f(k)?'auto':'minmax(0,1fr)').join(' ');
+  else dr.style.gridTemplateRows=[f(PORDER[0])?'auto':'minmax(0,1fr)', f(PORDER[1])&&f(PORDER[2])?'auto':'minmax(0,1fr)'].join(' ');
+  dr.querySelectorAll('.dr-lay button').forEach(b=>b.classList.toggle('on',b.dataset.l===DLAY)); $('.dr-lay').style.display=n>=3?'':'none';
   Object.keys(PANES).forEach(k=>paneEl(k).classList.toggle('open',PORDER.includes(k)));
-  $('#drawer').classList.toggle('show',PORDER.length>0);
+  dr.classList.toggle('show',n>0);
   [['side','#sideChatBtn'],['sub','#subBtn'],['term','#termBtn']].forEach(([k,b])=>$(b).classList.toggle('on',PORDER.includes(k))); }
 function openPane(k){ if(PORDER.includes(k)){ closePane(k); return; } PORDER.push(k); paneEl(k).classList.remove('fold'); layoutPanes();
   if(k==='term'){ termInit(); $('#termIn').focus(); } else { drawPaneAI(k); renderPane(k); paneEl(k).querySelector('textarea').focus(); } }
 function closePane(k){ PORDER=PORDER.filter(x=>x!==k); layoutPanes(); }
 $('#sideChatBtn').onclick=()=>openPane('side'); $('#subBtn').onclick=()=>openPane('sub'); $('#termBtn').onclick=()=>openPane('term');
 Object.keys(PANES).forEach(k=>{ const el=paneEl(k);
-  el.querySelector('.dp-t').onclick=()=>el.classList.toggle('fold'); el.querySelector('.dp-x').onclick=()=>closePane(k);
+  el.querySelector('.dp-t').onclick=()=>{ el.classList.toggle('fold'); layoutPanes(); }; el.querySelector('.dp-x').onclick=()=>closePane(k);
   if(k==='term') return;
   el.querySelector('.dp-new').onclick=()=>{ const P=PANES[k]; if(P.conv&&RUNS[P.conv.id]) stop(P.conv); P.conv=null; renderPane(k); };
   el.querySelector('.dp-go').onclick=()=>paneSend(k);
   const ta=el.querySelector('textarea');
   ta.addEventListener('keydown',e=>{ if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){ e.preventDefault(); paneSend(k); } });
   ta.addEventListener('input',()=>{ ta.style.height='auto'; ta.style.height=Math.min(140,ta.scrollHeight)+'px'; }); });
+document.querySelectorAll('.dr-lay button').forEach(b=>b.onclick=()=>{ DLAY=b.dataset.l; store.set('dlay',DLAY); layoutPanes(); });
+{ const g=$('.dr-grip'); g.onpointerdown=e=>{ e.preventDefault(); g.classList.add('on'); g.setPointerCapture(e.pointerId);
+    const mv=ev=>{ const r=$('.main').getBoundingClientRect(); store.set('dw',Math.round(r.right-ev.clientX)); layoutPanes(); };
+    const up=()=>{ g.classList.remove('on'); g.removeEventListener('pointermove',mv); g.removeEventListener('pointerup',up); };
+    g.addEventListener('pointermove',mv); g.addEventListener('pointerup',up); }; }
+window.addEventListener('resize',()=>{ if(PORDER.length) layoutPanes(); });
 document.addEventListener('keydown',e=>{ if(e.key==='Escape'){ const k=PORDER.find(x=>paneEl(x).contains(document.activeElement)); if(k) closePane(k); } });
 
 // 창마다 따로 고르는 AI·모델·사고 수준 (전체 설정은 바꾸지 않음)
