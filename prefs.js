@@ -160,7 +160,13 @@ PAGES.advanced=box=>{
   box.querySelector('#adConn').onchange=e=>setp('conn_mode',e.target.value,e.target.value==='always'?'도구를 항상 준비해요':'필요할 때만 도구를 붙여요');
   bindSw(box,'adSug','conn_suggest','커넥터 추천을 켰어요','커넥터 추천을 껐어요');
   box.querySelector('#adSw').onchange=async e=>{ await setp('flag_switch',e.target.checked,e.target.checked?'막히면 다른 AI로 바꿔요':'막히면 그 자리에서 멈춰요'); PAGES.advanced(box); };
-  bindSw(box,'adNo','flag_noask','묻지 않고 바로 바꿔요','바꾸기 전에 먼저 물어봐요'); };
+  bindSw(box,'adNo','flag_noask','묻지 않고 바로 바꿔요','바꾸기 전에 먼저 물어봐요');
+  const AN={claude:'Claude',codex:'ChatGPT',gemini:'Gemini',liner:'Liner'}, bx=document.createElement('div'); box.appendChild(bx);
+  const drawB=bl=>{ const ks=Object.keys(bl||{}); bx.innerHTML=`<div class="sgrp">요금제 때문에 목록에서 빠진 모델</div>
+    <p class="psub">내 요금제에서 거절된 모델은 자동으로 목록에서 빠져요. 요금제를 올리면 저절로 다시 나타나고, 추가 크레딧을 샀다면 여기서 바로 되돌릴 수 있어요.</p>
+    <div class="plist">${ks.length?ks.map(w=>bl[w].map(m=>`<div class="pli"><span class="pdom">${E(AN[w]||w)} · ${E(m)}</span><button class="pbtn" data-w="${E(w)}" data-m="${E(m)}">다시 보이기</button></div>`).join('')).join(''):'<p class="psub">빠진 모델이 없어요.</p>'}</div>`;
+    bx.querySelectorAll('button[data-m]').forEach(b=>b.onclick=async()=>{ const r=await POST('/api/models/unblock',{who:b.dataset.w,model:b.dataset.m}); toast(b.dataset.m+' 모델을 다시 목록에 넣었어요 · 쓸 수 없으면 다시 빠져요'); window.initModelSel&&initModelSel(); drawB(r); }); };
+  J('/api/models/blocked').then(drawB).catch(()=>drawB({})); };
 
 const OSI={Mac:'',Windows:'⊞',Linux:'🐧'};
 PAGES.devices=async box=>{ box.innerHTML='<p class="psub">불러오는 중…</p>';

@@ -278,6 +278,7 @@ def _codex_models():
 def models_for(who):
     """요금제에서 쓸 수 있는 모델 [(id, 이름, [사고 수준...])]. 첫 번째가 기본."""
     st = status(who, quick=True)
+    _unblock_if_plan_changed(who, st.get("plan", ""))
     blocked = set((settings().get("blocked_models") or {}).get(who, []))
     if who == "claude":
         allow = CLAUDE_PLAN.get(st["plan"])
@@ -297,9 +298,40 @@ def models_for(who):
     return [x for x in out if x[0] not in blocked] or out
 
 
+def _unblock_if_plan_changed(who, plan):
+    """요금제가 바뀌면(예: Pro → Max) 예전 요금제에서 빠졌던 모델을 다시 보여 준다."""
+    if not plan:
+        return
+    st = settings()
+    bp = st.setdefault("blocked_plan", {})
+    if (st.get("blocked_models") or {}).get(who) and bp.get(who) and bp[who] != plan:
+        st["blocked_models"].pop(who, None)
+        bp[who] = plan
+        save_settings(st)
+    elif bp.get(who) != plan and (st.get("blocked_models") or {}).get(who):
+        bp[who] = plan
+        save_settings(st)
+
+
+def blocked_list():
+    return {w: list(v) for w, v in (settings().get("blocked_models") or {}).items() if v}
+
+
+def unblock_model(who, model=None):
+    """설정에서 '다시 보이기'를 누르면 빠진 모델을 목록에 되돌린다 (model 없으면 그 AI 전부)."""
+    st = settings()
+    b = (st.get("blocked_models") or {}).get(who) or []
+    st.setdefault("blocked_models", {})[who] = [m for m in b if model and m != model]
+    save_settings(st)
+
+
 def block_model(who, model):
     """이 요금제에서 거절된 모델을 기억해 다음부터 목록에서 뺀다."""
     st = settings()
+    try:
+        st.setdefault("blocked_plan", {})[who] = status(who, quick=True).get("plan", "")
+    except Exception:
+        pass
     b = st.setdefault("blocked_models", {}).setdefault(who, [])
     if model not in b:
         b.append(model)

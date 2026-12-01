@@ -2127,6 +2127,8 @@ class H(BaseHTTPRequestHandler):
                                        "loaded": [m["name"] for m in ps.get("models", [])]})
             except Exception as e:
                 return self.send_json({"ok": False, "error": str(e)})
+        if p == "/api/models/blocked":
+            return self.send_json(providers.blocked_list())
         if p == "/api/models":
             try:
                 tags = json.load(ollama("/api/tags"))
@@ -2778,6 +2780,10 @@ class H(BaseHTTPRequestHandler):
             cloud.DEVICE_LOC.write_text(json.dumps(rec, ensure_ascii=False), encoding="utf-8")
             cloud._cache.pop("loc", None); cloud._cache.pop("wx", None)
             return self.send_json({"ok": True})
+        if self.path == "/api/models/unblock":
+            b = self.body()
+            providers.unblock_model(str(b.get("who") or ""), b.get("model") or None)
+            return self.send_json(providers.blocked_list())
         if self.path == "/api/leo":
             return self.send_json(meta.leo_save(self.body()))
         if self.path in ("/api/devices/signout", "/api/devices/trust", "/api/devices/forget"):
