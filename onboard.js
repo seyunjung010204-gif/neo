@@ -320,7 +320,18 @@ function updateBar(ver){ if(document.getElementById('updBar')) return;
     for(let i=0;i<80;i++){ await new Promise(z=>setTimeout(z,500));
       const v=await J('/api/version').catch(()=>null); if(v&&v.version===r.version){ location.reload(); return; } }
     toast2('앱을 다시 켜 주세요'); }; }
-setInterval(async()=>{ const r=await J('/api/update/state').catch(()=>null); if(r&&r.state&&r.state.ready&&r.state.ready!==r.version) updateBar(r.state.ready); }, 20*60e3);
+async function updPoll(){ const r=await J('/api/update/state').catch(()=>null); if(!r) return null;
+  const s=r.state||{}, h=document.getElementById('verHint');
+  if(h) h.textContent='지금 v'+r.version+(s.checking?' · 확인 중…':s.ready&&s.ready!==r.version?' · 새 버전 v'+s.ready+' 준비됨':s.need_installer?' · 새 설치 파일 필요':s.error?' · 확인 실패: '+s.error:s.latest?(' · 최신이에요'):'');
+  if(s.ready&&s.ready!==r.version) updateBar(s.ready);
+  return r; }
+// 켜자마자 서버가 새 버전을 확인·다운로드 → 처음 몇 분은 자주, 그 뒤엔 10분마다 확인
+[8,20,45,90,180,300].forEach(t=>setTimeout(updPoll,t*1000)); setInterval(updPoll,10*60e3);
+(function hookUpd(){ const b=document.getElementById('updChk'); if(!b) return setTimeout(hookUpd,1000); updPoll();
+  b.onclick=async()=>{ b.disabled=true; b.textContent='확인 중…'; await P('/api/update/check').catch(()=>null);
+    let r=null; for(let i=0;i<120;i++){ await new Promise(z=>setTimeout(z,1000)); r=await updPoll(); if(r&&!(r.state||{}).checking&&i>1) break; }
+    b.disabled=false; b.textContent='업데이트 확인';
+    const s=(r||{}).state||{}; toast2(s.ready&&s.ready!==r.version?'새 버전이 준비됐어요 · 아래 [지금 적용]을 눌러 주세요':s.error?'확인 실패: '+s.error:!s.latest&&!(r||{}).auto?'개발용 사본이라 자동 업데이트를 쓰지 않아요':'이미 최신 버전이에요'); }; })();
 (()=>{ const st=document.createElement('style'); st.textContent=`#updBar{position:fixed;left:50%;bottom:18px;transform:translateX(-50%);z-index:8000;display:flex;align-items:center;gap:10px;padding:8px 8px 8px 14px;border-radius:14px;background:var(--card,#2c2c2e);color:var(--text);box-shadow:0 10px 30px rgba(0,0,0,.3);font-size:13px;border:.5px solid var(--line,rgba(127,127,127,.25))}
 #updBar .ub-dot{width:8px;height:8px;border-radius:50%;background:#30D158}
 #updBar .ub-go{height:30px;padding:0 14px;border-radius:9px;border:0;background:linear-gradient(135deg,#5E5CE6,#BF5AF2);color:#fff;font-weight:600;cursor:pointer}

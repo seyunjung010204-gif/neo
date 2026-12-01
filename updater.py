@@ -122,7 +122,7 @@ def start_background(every=6 * 3600):
         return
 
     def loop():
-        time.sleep(20)
+        time.sleep(4)
         while True:
             check()
             time.sleep(every)

@@ -1669,7 +1669,7 @@ class H(BaseHTTPRequestHandler):
             except Exception as e:
                 return self.send_json({"admin": False, "items": [], "error": str(e)})
         if p == "/api/update/state":
-            return self.send_json({"version": updater.version(), "state": updater.STATE})
+            return self.send_json({"version": updater.version(), "state": updater.STATE, "auto": updater.enabled()})
         if p == "/api/ai/diag":
             return self.send_json(providers.diag())
         if p == "/api/version":
