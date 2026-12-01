@@ -735,6 +735,8 @@ body.has-art #app{margin-right:min(46vw,720px)}
 .wsrow .ct{font-size:13.5px;font-weight:500;line-height:20px}
 .wsrow .cs{display:none}
 .wsrow .wsbadges{grid-row:1;gap:3px}
+.wsrow:hover .wsbadges,.wsrow.menu .wsbadges{display:none}
+.wsrow:hover .ct,.wsrow.menu .ct{padding-right:50px}
 .wsrow .ct[contenteditable]{outline:1.5px solid var(--accent);border-radius:5px;padding:0 4px;background:var(--card);color:var(--text);text-overflow:clip;cursor:text}
 .wsrow.running .ct::after{content:"";display:inline-block;width:6px;height:6px;border-radius:50%;background:var(--accent);margin-left:6px;vertical-align:2px;animation:recP 1.2s infinite}
 .wsai{width:12px;height:12px;border-radius:3px;font-size:7.5px}

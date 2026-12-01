@@ -128,16 +128,59 @@ def codex():
 
 
 # ---------------- Gemini ----------------
+_G_TRY = [0.0]
+
+
+def _gemini_wake():
+    """구글 로그인 토큰은 약 1시간마다 만료되고 Gemini CLI가 쓸 때만 새로 받는다.
+    만료돼 있으면 Gemini CLI에 아주 짧은 요청을 한 번 보내 CLI가 스스로 토큰을 새로 받게 한다 (NEO가 토큰을 직접 갱신하지 않음).
+    너무 자주 보내지 않도록 5분에 한 번만 시도한다."""
+    if time.time() - _G_TRY[0] < 300:
+        return False
+    _G_TRY[0] = time.time()
+    try:
+        import providers
+        b = providers.bin_of("gemini")
+        if not b:
+            return False
+        subprocess.run([*providers.launch(b), "-p", "ok"], capture_output=True, text=True, timeout=90,
+                       stdin=subprocess.DEVNULL, cwd=str(HOME))
+        return True
+    except Exception:
+        return False
+
+
+def _gemini_creds(f):
+    try:
+        return json.loads(f.read_text(encoding="utf-8"))
+    except Exception:
+        return None
+
+
+def _agy():
+    try:
+        import providers
+        return providers.gemini_is_agy()
+    except Exception:
+        return False
+
+
 def gemini():
+    if _agy():     # Antigravity CLI는 로그인 정보를 자체 보관하고, 남은 한도를 밖으로 알려 주지 않는다
+        return {"ok": False, "why": "이 컴퓨터는 Gemini를 Antigravity로 연결해 써서, Google이 남은 한도를 NEO에 알려 주지 않아요. "
+                                    "한도에 걸리면 NEO가 그 자리에서 알려 주고 다른 AI로 넘길 수 있어요."}
     f = HOME / ".gemini" / "oauth_creds.json"
     if not f.exists():
         return {"ok": False, "why": "Gemini에 Google 계정으로 로그인한 기록이 없어요."}
-    try:
-        c = json.loads(f.read_text(encoding="utf-8"))
-    except Exception:
+    c = _gemini_creds(f)
+    if c is None:
         return {"ok": False, "why": "Gemini 로그인 정보를 읽지 못했어요."}
-    if c.get("expiry_date") and c["expiry_date"] / 1000 < time.time():
-        return {"ok": False, "why": "Gemini 로그인이 잠시 만료됐어요. NEO에서 Gemini를 한 번 쓰면 다시 보여요."}
+    expired = lambda c: c.get("expiry_date") and c["expiry_date"] / 1000 < time.time() + 30
+    if expired(c):
+        _gemini_wake()
+        c = _gemini_creds(f) or c
+        if expired(c):
+            return {"ok": False, "why": "Gemini 로그인을 새로 받지 못했어요. 잠시 뒤 다시 열거나 NEO에서 Gemini를 한 번 써 주세요."}
     tok = c.get("access_token")
     base = "https://cloudcode-pa.googleapis.com/v1internal:"
     try:
