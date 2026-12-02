@@ -23,4 +23,7 @@ description: 사용자가 캡처(스크린샷) 이미지를 주고 "이거 코�
 - 데이터 분할: `train_test_split(..., stratify=y, random_state=42)`, 60/20/20은 test_size=0.4 후 0.5.
 - 의사결정나무: `DecisionTreeClassifier(max_depth=..., min_samples_leaf=..., ccp_alpha=...)`.
 - YOLOv8 추적: `model.track(..., persist=True, tracker="bytetrack.yaml")`.
+- 생성 모델(AE·VAE·GAN·Diffusion) 빈칸이나 가짜 이미지 판별 `predict(x)`는 `generative-practice11` 스킬에 실행 확인된 코드가 있다.
+- 캡처를 받으면 오래 걸리는 검증 없이, 캡처한 그 셀에 맞는 코드를 바로 준다. 붙여 넣을 위치(어느 셀 아래)와 다음에 실행할 셀을 한 줄로 알려준다.
+- Windows Intel Arc 환경이면 장치는 `xpu` (`torch.xpu.is_available()`).
 - 이전 실습 기록이 필요하면 `work-history` 스킬을 본다.

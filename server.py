@@ -1391,7 +1391,7 @@ def swap_badge(lead):
     ms = main_state()
     if not ms["swapped"] or lead != ms["active"]:
         return ""
-    back = time.strftime("%H:%M", time.localtime(ms["back_at"])) if ms.get("back_at") else ""
+    back = time.strftime("%H:%M" if ms["back_at"] - time.time() < 43200 else "%-m월 %-d일 %H:%M" if not osutil.WIN else "%m월 %d일 %H:%M", time.localtime(ms["back_at"])) if ms.get("back_at") else ""
     return (f"메인 AI {cloud.NAMES[ms['main']]}의 사용량 한도가 다 돼서 서브메인 {cloud.NAMES[ms['sub']]}가 메인을 맡아요"
             + (f" · {back}쯤 한도가 풀리면 {cloud.NAMES[ms['main']]}로 돌아가요" if back else " · 한도가 풀리면 자동으로 돌아가요"))
 
@@ -2177,7 +2177,8 @@ class H(BaseHTTPRequestHandler):
             st["effort_current"] = {k: (st.get("effort") or {}).get(k) or "auto" for k in cloud.MODELS}
             return self.send_json(st)
         if p == "/api/net":
-            return self.send_json({"online": cloud.online(), "agents": cloud.available()})
+            return self.send_json({"online": cloud.online(), "agents": cloud.available(), "chosen": providers.chosen(),
+                                   "cool": {w: t for w, t in list(cloud.COOL.items()) if t > time.time()}})
         if p == "/api/status":
             try:
                 v = json.load(ollama("/api/version"))
@@ -2702,6 +2703,10 @@ class H(BaseHTTPRequestHandler):
                 cloud.SETTINGS.write_text(json.dumps(st, ensure_ascii=False, indent=1), encoding="utf-8")
                 providers._ST.pop("liner", None)
                 return self.send_json({"ok": True, "set": bool(st["liner"]["key"])})
+            if act == "uncool":       # 한도로 쉬는 AI를 지금 다시 써 보기
+                if who in providers.AI:
+                    cloud.cool_set(who)
+                return self.send_json({"ok": True, "agents": cloud.available()})
             if act == "lead":
                 st = cloud.settings()
                 ld = st.setdefault("lead", {})

@@ -1553,6 +1553,7 @@ async function addPreset(team,models,effort){ const name=(prompt('프리셋 이�
   const list=presets().filter(x=>x.name!==name); list.push({name,team:[...team],models:{...models},effort:{...effort}}); await savePresets(list); toast(`‘${name}’ 프리셋을 저장했어요`); }
 async function applyPresetMain(pr){ const mods=Object.assign({},CSET.models||{},pr.models||{}), ef=Object.assign({},CSET.effort||{},pr.effort||{});
   await api('/api/settings',{method:'POST',body:JSON.stringify({models:mods,effort:ef,main_team:pr.team||[]})}); await refreshCSet(); toast(`‘${pr.name}’ 팀으로 바꿨어요`); }
+const AI_ALL=['claude','codex','gemini','liner'];
 const mainTeam=()=>{ const all=['claude','codex','gemini','liner'].filter(k=>NET.agents&&NET.agents[k]); const t=(CSET&&CSET.main_team)||[]; const f=all.filter(k=>t.includes(k)); return f.length?f:all; };
 
 /* ---------------- 사용량 ---------------- */
@@ -1752,7 +1753,7 @@ async function init(){
   if(folder){ try{ const r=await (await api('/api/isdir?p='+encodeURIComponent(folder))).json(); if(!r.ok){ folder=''; store.set('folder',''); } }catch(e){} }
   setMode(''); setKind(kind,true); render(); NEO_LOAD('ui'); loadConvs(); status(); setInterval(status,15000); setInterval(netCheck,5000);
 }
-async function netCheck(){ try{ const n=await (await api('/api/net')).json(); const was=NET.online; NET=n;
+async function netCheck(){ try{ const n=await (await api('/api/net')).json(); const was=NET.online, wasA=JSON.stringify([NET.agents,NET.cool]); NET=n; if(wasA!==JSON.stringify([n.agents,n.cool])) drawMeta();
     if(was!==n.online || !$('#seg').querySelector('.cl')===n.online){ buildSeg(); if(!busy&&(!conv||!conv.messages.length)) render();
       if(!n.online && isCloud(model)){ autoLocal=true; setModel(defaultModel(),true); toast('인터넷이 끊겨 로컬 AI로 이어서 해요'); }
       else if(n.online && !isCloud(model) && (autoLocal || !conv || !conv.messages.length)){ autoLocal=false; setModel(defaultModel(),true); if(conv&&conv.messages.length) toast('인터넷이 다시 연결돼 온라인 AI로 이어서 해요'); }
@@ -1970,8 +1971,9 @@ function drawMeta(){ if(!composer) return; const box=composer.querySelector('.cm
   const who = model==='cloud:meeting' ? mainTeam() : (isCloud(model)?[model.slice(6)]:[]);
   if(!who.length||!CSET||!CSET.current){ box.innerHTML=''; box.style.display='none'; return; }
   box.style.display='';
+  const mt=(CSET.main_team||[]), rest=(NET.chosen||[]).filter(k=>AIW[k]&&coolAt(k)&&!who.includes(k)&&(!mt.length||mt.includes(k)));   // 한도로 쉬는 팀원: 작업에서만 빼고 화면에는 남긴다
   if(model==='cloud:meeting'){   // Nexus: 한 줄 요약 버튼 → 누르면 팀 전체를 고르는 드롭다운
-    box.innerHTML=`<button class="cm-nexus" title="Nexus 팀의 모델·사고 수준 고르기"><span class="cm-lab">Nexus</span><span class="cm-stack">${who.map(k=>`<i style="background:${AIW[k].c}">${AIW[k].i}</i>`).join('')}</span><span class="cm-cnt">${who.length}개 AI ${CSET.eco?'· <b class="cm-eco">Eco</b>':'함께'}</span><span class="car">▾</span></button>`;
+    box.innerHTML=`<button class="cm-nexus" title="Nexus 팀의 모델·사고 수준 고르기"><span class="cm-lab">Nexus</span><span class="cm-stack">${who.map(k=>`<i style="background:${AIW[k].c}">${AIW[k].i}</i>`).join('')}${rest.map(k=>`<i style="background:${AIW[k].c};opacity:.35" title="${AIW[k].n} · ${esc(coolAt(k))}에 복구">${AIW[k].i}</i>`).join('')}</span><span class="cm-cnt">${who.length}개 AI ${CSET.eco?'· <b class="cm-eco">Eco</b>':'함께'}</span>${rest.length?`<span style="opacity:.65;margin-left:6px;font-size:12px">· ${rest.map(k=>AIW[k].n).join('·')} 한도로 쉼</span>`:''}<span class="car">▾</span></button>`;
     box.querySelector('.cm-nexus').onclick=ev=>{ ev.stopPropagation(); openNexusMenu(ev.currentTarget,who); };
     box.appendChild(depthBtn(depthNow(),setDepth)); return; }
   box.innerHTML=who.map(k=>{ const m=CSET.current[k], e=(CSET.effort_current||{})[k]||'auto';
@@ -2008,15 +2010,20 @@ async function setAIModel(k,v){ if(v===CSET.current[k]) return;
 async function setAIEffort(k,v,label){ const ef=Object.assign({},CSET.effort||{}); ef[k]=v;
   CSET.effort=ef; CSET.effort_current=Object.assign({},CSET.effort_current,{[k]:v}); drawMeta(); toast(AIW[k].n+' 사고 수준: '+label);
   await api('/api/settings',{method:'POST',body:JSON.stringify({effort:ef})}); }
-function openNexusMenu(btn,who){ let m=$('#metaMenu'); if(m){ const same=m.dataset.k==='nexus'; m.remove(); if(same) return; }
+const coolAt=k=>{ const t=(NET.cool||{})[k]; return t&&t*1000>Date.now()?new Date(t*1000).toLocaleString('ko-KR',{...(t*1000-Date.now()>432e5?{month:'long',day:'numeric'}:{}),hour:'2-digit',minute:'2-digit'}):''; };
+function openNexusMenu(btn){
+  // 팀에서 뺀 AI·한도로 쉬는 AI도 목록에는 남긴다 (다시 넣을 수 있게)
+  const all=()=>AI_ALL.filter(k=>(NET.agents||{})[k]||(NET.chosen||[]).includes(k)&&(NET.cool||{})[k]);
+  const saved=()=>{ const t=((CSET&&CSET.main_team)||[]).filter(k=>AI_ALL.includes(k)); return t.length?t:AI_ALL; };
+  let who=all(); let m=$('#metaMenu'); if(m){ const same=m.dataset.k==='nexus'; m.remove(); if(same) return; }
   m=document.createElement('div'); m.id='metaMenu'; m.className='localmenu metamenu nxmenu'; m.dataset.k='nexus';
   const draw=()=>{ const eco=!!(CSET&&CSET.eco);
     m.innerHTML=`<div class="nx-mode"><button class="${eco?'':'on'}" data-eco="0"><b>Full</b><span>모든 AI가 한꺼번에 · 크레딧 많이 씀</span></button><button class="${eco?'on':''}" data-eco="1"><b>🌿 Eco</b><span>역할을 나눠서 · 크레딧 절약</span></button></div>`
       +'<div class="lmh">팀 프리셋</div><div class="nx-pre" style="display:flex;gap:5px;flex-wrap:wrap;padding:0 8px 6px">'+presets().map((p,i)=>`<button class="pbtn nx-p" data-i="${i}" title="눌러서 적용 · 길게 누르면 삭제">${esc(p.name)}</button>`).join('')+'<button class="pbtn nx-padd">+ 지금 팀 저장</button></div>'
-      +'<div class="lmh">Nexus 팀 · 아이콘을 눌러 넣고 빼기</div>'+who.map(k=>{ const cur=CSET.current[k], eff=(CSET.effort_current||{})[k]||'auto', lv=((CSET.effort_choices||{})[k]||{})[cur]||[], inT=mainTeam().includes(k);
+      +'<div class="lmh">Nexus 팀 · 아이콘을 눌러 넣고 빼기</div>'+who.map(k=>{ const cur=CSET.current[k], eff=(CSET.effort_current||{})[k]||'auto', lv=((CSET.effort_choices||{})[k]||{})[cur]||[], inT=saved().includes(k), off=!(NET.agents||{})[k], back=off?coolAt(k):'';
       return `<div class="nx-row" data-k="${k}" style="${inT?'':'opacity:.45'}"><div class="nx-who" style="cursor:pointer" title="팀에 넣기·빼기"><i style="background:${AIW[k].c}">${AIW[k].i}</i><b>${AIW[k].n}</b></div>
-        <select class="nx-sel nx-m" aria-label="${AIW[k].n} 모델">${(CSET.choices[k]||[]).map(([id,lab])=>`<option value="${esc(id)}" ${id===cur?'selected':''}>${esc(lab)}</option>`).join('')}</select>
-        <select class="nx-sel nx-e" aria-label="${AIW[k].n} 사고 수준">${lv.map(([id,lab])=>`<option value="${esc(id)}" ${id===eff?'selected':''}>${esc(lab)}</option>`).join('')}</select></div>`; }).join('')
+        ${off?`<span style="font-size:12px;color:var(--sub)">사용량 한도 · ${esc(back)}에 복구</span><button class="pbtn nx-retry">다시 시도</button></div>`:`<select class="nx-sel nx-m" aria-label="${AIW[k].n} 모델">${(CSET.choices[k]||[]).map(([id,lab])=>`<option value="${esc(id)}" ${id===cur?'selected':''}>${esc(lab)}</option>`).join('')}</select>
+        <select class="nx-sel nx-e" aria-label="${AIW[k].n} 사고 수준">${lv.map(([id,lab])=>`<option value="${esc(id)}" ${id===eff?'selected':''}>${esc(lab)}</option>`).join('')}</select></div>`}`; }).join('')
       +'<div class="mm-foot">사고 수준이 높을수록 깊게 생각하지만 느리고 사용량을 더 써요 · AI 추가·삭제는 설정에서</div>';
     m.querySelectorAll('.nx-mode button').forEach(b=>b.onclick=async()=>{ const v=b.dataset.eco==='1'; CSET.eco=v; draw(); drawMeta();
       toast(v?'Eco: 역할을 나눠 크레딧을 아껴요':'Full: 모든 AI가 한꺼번에 일해요'); await api('/api/ai/prefs',{method:'POST',body:JSON.stringify({eco:v})}); });
@@ -2024,9 +2031,11 @@ function openNexusMenu(btn,who){ let m=$('#metaMenu'); if(m){ const same=m.datas
       b.onpointerdown=()=>{ tm=setTimeout(async()=>{ tm=null; if(confirm(`‘${pr.name}’ 프리셋을 지울까요?`)){ await savePresets(presets().filter(x=>x!==pr)); draw(); } },700); };
       b.onpointerup=async()=>{ if(!tm) return; clearTimeout(tm); await applyPresetMain(pr); draw(); drawMeta(); }; });
     m.querySelector('.nx-padd').onclick=async()=>{ await addPreset(mainTeam(),CSET.current||{},CSET.effort_current||{}); draw(); };
-    m.querySelectorAll('.nx-who').forEach(el=>el.onclick=async()=>{ const k=el.parentElement.dataset.k; let t=mainTeam(); t=t.includes(k)?t.filter(x=>x!==k):t.concat(k); if(!t.length) return toast('한 명은 남겨 주세요');
+    m.querySelectorAll('.nx-who').forEach(el=>el.onclick=async()=>{ const k=el.parentElement.dataset.k; let t=[...saved()]; t=t.includes(k)?t.filter(x=>x!==k):t.concat(k); if(!t.some(x=>(NET.agents||{})[x])) return toast('한 명은 남겨 주세요');
+      if(all().every(x=>t.includes(x))) t=[];   // 모두 넣으면 '전체'로 저장 — 나중에 연결한 AI도 자동으로 들어온다
       CSET.main_team=t; draw(); drawMeta(); await api('/api/settings',{method:'POST',body:JSON.stringify({main_team:t})}); });
-    m.querySelectorAll('.nx-row').forEach(r=>{ const k=r.dataset.k;
+    m.querySelectorAll('.nx-row').forEach(r=>{ const k=r.dataset.k; const rt=r.querySelector('.nx-retry');
+      if(rt){ rt.onclick=async ev=>{ ev.stopPropagation(); await api('/api/ai/uncool',{method:'POST',body:JSON.stringify({who:k})}); await netCheck(); who=all(); draw(); drawMeta(); toast(AIW[k].n+'를 다음 질문에서 다시 써 볼게요'); }; return; }
       r.querySelector('.nx-m').onchange=async e=>{ await setAIModel(k,e.target.value); draw(); };
       r.querySelector('.nx-e').onchange=e=>setAIEffort(k,e.target.value,e.target.selectedOptions[0].textContent); });
     m.onclick=ev=>ev.stopPropagation(); };

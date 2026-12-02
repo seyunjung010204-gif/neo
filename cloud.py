@@ -764,7 +764,39 @@ def _env():
     return osutil.env_path(e)
 
 
-COOL = {}   # 사용량 한도에 걸린 AI → 다시 시도할 시각
+COOL_FILE = SETTINGS.parent / "cooldown.json"
+
+
+def _cool_load():
+    try:
+        now = time.time()
+        return {k: float(t) for k, t in json.loads(COOL_FILE.read_text(encoding="utf-8")).items() if float(t) > now}
+    except Exception:
+        return {}
+
+
+COOL = _cool_load()   # 사용량 한도에 걸린 AI → 다시 시도할 시각 (NEO를 껐다 켜도 기억한다)
+
+
+def cool_set(who, until=None):
+    """한도에 걸린 AI를 until까지 쉬게 한다. until이 없으면 바로 다시 쓸 수 있게 한다."""
+    if until:
+        COOL[who] = until
+    else:
+        COOL.pop(who, None)
+    try:
+        COOL_FILE.write_text(json.dumps(COOL), encoding="utf-8")
+    except OSError:
+        pass
+
+
+def reset_secs(msg):
+    """오류 문구의 'Resets in 150h18m29s' → 초. 없으면 0. (최대 8일)"""
+    m = re.search(r"resets? in\s+((?:\d+\s*[dhms]\s*)+)", msg or "", re.I)
+    if not m:
+        return 0
+    u = {"d": 86400, "h": 3600, "m": 60, "s": 1}
+    return min(8 * 86400, sum(int(n) * u[k.lower()] for n, k in re.findall(r"(\d+)\s*([dhms])", m.group(1), re.I)))
 
 
 def cooling(who):
@@ -772,10 +804,10 @@ def cooling(who):
 
 
 def classify_failure(who, msg):
-    """실패 이유를 사람이 읽을 말로. 사용량 한도면 15분 쉬게 한다."""
+    """실패 이유를 사람이 읽을 말로. 사용량 한도면 복구 시각까지(모르면 15분) 쉬게 한다."""
     m = msg or ""
     if re.search(r"429|rate.?limit|usage.?limit|quota|limit reached|too many requests|사용량|한도", m, re.I):
-        COOL[who] = time.time() + 900
+        cool_set(who, time.time() + (reset_secs(m) or 900))
         return "사용량 한도"
     if re.search(r"log ?in|auth|sign.?in|credential|unauthori|401|403", m, re.I):
         return "로그인 문제"

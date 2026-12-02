@@ -302,7 +302,7 @@ function subNote(st){
   if(!st) return '';
   const ms=st.main_state||{}, nm=id=>esc((st.catalog.find(x=>x.id===id)||{}).name||id);
   if((st.lead||{}).all===undefined||!(st.lead||{}).all) return '메인 담당 AI를 먼저 하나 고르면 쓸 수 있어요';
-  if(ms.swapped){ const t=ms.back_at?new Date(ms.back_at*1000).toLocaleTimeString('ko-KR',{hour:'2-digit',minute:'2-digit'}):'';
+  if(ms.swapped){ const t=ms.back_at?new Date(ms.back_at*1000).toLocaleString('ko-KR',{...(ms.back_at*1000-Date.now()>432e5?{month:'long',day:'numeric'}:{}),hour:'2-digit',minute:'2-digit'}):'';
     return `<b style="color:var(--accent)">지금 ${nm(ms.sub)}가 메인을 맡는 중</b> · ${nm(ms.main)} 한도가 ${t?t+'쯤 ':''}풀리면 자동으로 돌아와요`; }
   return '메인 AI의 사용량 한도가 다 되면 자동으로 메인을 맡고, 한도가 풀리면 다시 메인 AI로 돌아가요';
 }
