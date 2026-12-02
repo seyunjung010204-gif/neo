@@ -273,7 +273,7 @@ async function settingsBlock(){
     <div class="opt"><span>AI 이름<br><small class="sub2">기본은 Neo · 원하는 이름으로 불러요</small></span><input id="acAName" class="sinput" value="${esc(NEO_NAME)}" maxlength="20"></div>
     <div class="opt"><span>함께 일하는 AI<br><small class="sub2">${st?st.ais.map(a=>esc((st.catalog.find(x=>x.id===a)||{}).name||a)+((st.status[a]||{}).ready?'':' (연결 필요)')).join(' · ')||'없음':''}</small></span><button class="pbtn" id="acManage">추가·삭제·로그인…</button></div>
     <div class="opt"><span>메인 담당 AI<br><small class="sub2">PPT·보고서·논문·코딩에서 파일을 만드는 AI</small></span><select id="acLead" class="msel" style="width:150px"><option value="auto">자동 (${st?esc((st.catalog.find(a=>a.id===st.lead_auto.code)||{}).name||''):''})</option>${st?st.ais.filter(a=>a!=='liner'&&(st.status[a]||{}).ready).map(a=>`<option value="${a}" ${leadCur===a?'selected':''}>${esc(st.catalog.find(x=>x.id===a).name)}</option>`).join(''):''}</select></div>
-    <div class="opt"><span>서브메인 AI<br><small class="sub2" id="acSubNote">${subNote(st)}</small></span><select id="acSub" class="msel" style="width:150px" ${leadCur==='auto'?'disabled':''}><option value="">없음</option>${st?st.ais.filter(a=>a!=='liner'&&(st.status[a]||{}).ready).map(a=>`<option value="${a}" ${subCur===a?'selected':''} ${leadCur===a?'disabled':''}>${esc(st.catalog.find(x=>x.id===a).name)}</option>`).join(''):''}</select></div>
+    <div class="opt"><span>백업 AI<br><small class="sub2" id="acSubNote">${subNote(st)}</small></span><select id="acSub" class="msel" style="width:150px" ${leadCur==='auto'?'disabled':''}><option value="">없음</option>${st?st.ais.filter(a=>a!=='liner'&&(st.status[a]||{}).ready).map(a=>`<option value="${a}" ${subCur===a?'selected':''} ${leadCur===a?'disabled':''}>${esc(st.catalog.find(x=>x.id===a).name)}</option>`).join(''):''}</select></div>
     <div class="opt"><span>Nexus Eco<br><small class="sub2">끄면 Full: 모든 AI가 한꺼번에 일해요 · 켜면 역할을 나눠 크레딧을 아껴요</small></span><input type="checkbox" id="acEco" class="sw" ${st&&st.eco?'checked':''}></div>
     <div class="opt"><span>할루시네이션 억제<br><small class="sub2">AI들이 서로의 답에서 사실·숫자·출처를 교차 검증하고 틀린 내용을 고쳐요 (조금 느려져요)</small></span><input type="checkbox" id="acFact" class="sw" ${!st||st.fact_check!==false?'checked':''}></div>
     <div class="opt"><span>에이전트가 브라우저도 다루기<br><small class="sub2">Claude·GPT가 NEO 전용 브라우저 창을 직접 열어 클릭·입력·확인해요 (Chrome·Edge 필요 · 결제·전송은 안 함)</small></span><input type="checkbox" id="acBrowser" class="sw" ${st&&st.agent_browser?'checked':''}></div>
@@ -288,9 +288,9 @@ async function settingsBlock(){
   on('acManage','onclick',async()=>{ $('#setSheet').classList.remove('show'); const s=await J('/api/ai/status'); W.sel=new Set(s.ais); wizard(1,s,{manage:true}); });
   on('acLead','onchange',async e=>{ const v=e.target.value; await P('/api/ai/lead',{task:'all',who:v==='auto'?null:v});
     if(v===subCur) await P('/api/ai/lead',{task:'sub',who:null});
-    toast2('메인 담당을 바꿨어요'); settingsBlock(); });
+    toast2('메인 담당을 바꿨어요'); if(window.refreshCSet) refreshCSet(); settingsBlock(); });
   on('acSub','onchange',async e=>{ const v=e.target.value; await P('/api/ai/lead',{task:'sub',who:v||null});
-    toast2(v?'메인 AI 한도가 다 되면 '+(st.catalog.find(x=>x.id===v)||{}).name+'가 대신 맡아요':'서브메인 AI를 껐어요'); settingsBlock(); });
+    toast2(v?'메인 AI 한도가 다 되면 '+(st.catalog.find(x=>x.id===v)||{}).name+'가 대신 맡아요':'백업 AI를 껐어요'); if(window.refreshCSet) refreshCSet(); settingsBlock(); });
   on('acEco','onchange',async e=>{ await P('/api/ai/prefs',{eco:e.target.checked}); toast2(e.target.checked?'Eco: 역할을 나눠 크레딧을 아껴요':'Full: 모든 AI가 한꺼번에 일해요'); if(window.refreshCSet) try{ refreshCSet(); }catch(_){} });
   on('acFact','onchange',async e=>{ if(!e.target.checked && !confirm('끄면 AI끼리 사실 검증을 하지 않아 답이 빨라지지만, 틀린 내용이 섞일 수 있어요. 끌까요?')){ e.target.checked=true; return; } await P('/api/ai/prefs',{fact_check:e.target.checked}); toast2(e.target.checked?'할루시네이션 억제 켬':'할루시네이션 억제 끔'); });
   on('acBrowser','onchange',async e=>{ await P('/api/ai/prefs',{agent_browser:e.target.checked}); toast2(e.target.checked?'브라우저 작업 켬':'브라우저 작업 끔'); });

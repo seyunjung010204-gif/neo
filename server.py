@@ -1373,9 +1373,27 @@ def exhausted(who):
     return False, None
 
 
+def clean_leads(v):
+    """채팅·프로젝트에 따로 정한 메인·백업 AI → {"all","sub"}. 정한 게 없거나 잘못됐으면 None(기본 설정을 따른다)."""
+    if not isinstance(v, dict):
+        return None
+    main, sub = v.get("main"), v.get("sub")
+    if main != "auto" and not (main in providers.AI and cloud.can_edit(main)):
+        return None
+    out = {"all": main}
+    if main != "auto" and sub in providers.AI and cloud.can_edit(sub) and sub != main:
+        out["sub"] = sub
+    return out
+
+
+def lead_cfg():
+    """지금 요청에 적용할 메인·백업 AI: 채팅 → 프로젝트 → 기본 설정 순서."""
+    return (cloud.OV.get() or {}).get("lead") or cloud.settings().get("lead") or {}
+
+
 def main_state():
-    """메인·서브메인 AI 설정과 지금 실제로 메인을 맡은 AI."""
-    ld = cloud.settings().get("lead") or {}
+    """메인·백업 AI 설정과 지금 실제로 메인을 맡은 AI."""
+    ld = lead_cfg()
     main, sub = ld.get("all") or "auto", ld.get("sub") or ""
     out = {"main": main, "sub": sub, "active": main, "swapped": False, "back_at": None}
     if main == "auto" or not sub or sub == main:
@@ -1392,15 +1410,15 @@ def swap_badge(lead):
     if not ms["swapped"] or lead != ms["active"]:
         return ""
     back = time.strftime("%H:%M" if ms["back_at"] - time.time() < 43200 else "%-m월 %-d일 %H:%M" if not osutil.WIN else "%m월 %d일 %H:%M", time.localtime(ms["back_at"])) if ms.get("back_at") else ""
-    return (f"메인 AI {cloud.NAMES[ms['main']]}의 사용량 한도가 다 돼서 서브메인 {cloud.NAMES[ms['sub']]}가 메인을 맡아요"
+    return (f"메인 AI {cloud.NAMES[ms['main']]}의 사용량 한도가 다 돼서 백업 {cloud.NAMES[ms['sub']]}가 메인을 맡아요"
             + (f" · {back}쯤 한도가 풀리면 {cloud.NAMES[ms['main']]}로 돌아가요" if back else " · 한도가 풀리면 자동으로 돌아가요"))
 
 
 def pick_lead(members, task):
     """실행(메인) 담당: 설정에서 고른 AI → 없으면 요금제가 높은 AI, 같으면 작업별 기본 순서. 파일 작업은 파일을 다룰 수 있는 AI만.
-    메인 AI의 한도가 다 되면 서브메인 AI가 대신 맡고, 한도가 풀리면 다시 메인으로 돌아온다."""
+    메인 AI의 한도가 다 되면 백업 AI가 대신 맡고, 한도가 풀리면 다시 메인으로 돌아온다."""
     pool = [m for m in members if task == "chat" or cloud.can_edit(m)] or members
-    ld = cloud.settings().get("lead") or {}
+    ld = lead_cfg()
     want = ld.get(task) or ld.get("all") or "auto"
     sub = ld.get("sub")
     if want != "auto" and sub and sub != want and (want not in pool or exhausted(want)[0]):
@@ -1529,9 +1547,9 @@ class CloudRun:
         """prefer 순서로 시도하고, 막히면(한도·로그인·시간 초과·빈 응답) 다음 AI로 넘긴다. (who, out, ok)"""
         excl = set(kw.pop("exclude", []) or [])
         av = cloud.available()
-        sub = (cloud.settings().get("lead") or {}).get("sub")
+        sub = lead_cfg().get("sub")
         if sub in providers.AI and sub not in prefer:
-            prefer = prefer + [sub]          # 메인이 막히면 서브메인 AI가 먼저 이어받는다
+            prefer = prefer + [sub]          # 메인이 막히면 백업 AI가 먼저 이어받는다
         order = [w for w in prefer + [x for x in providers.ORDER if x not in prefer]
                  if av.get(w) and w not in excl]
         for i, who in enumerate(order):
@@ -1714,6 +1732,10 @@ class CloudRun:
         team = self.d.get("team")
         if self.target == "meeting" and isinstance(team, list) and team:     # 창에서 고른 Nexus 팀
             members = [m for m in members if m in team] or members
+        if self.target == "meeting" and members:      # 메인(또는 지금 대신 맡은 백업) AI는 팀에서 빠져 있어도 참여한다
+            act = main_state()["active"]
+            if av.get(act) and act not in members:
+                members.append(act)
         if not members:
             return     # 모두 쉬는 중 → 로컬이 이어받는다
 
@@ -2602,7 +2624,7 @@ class H(BaseHTTPRequestHandler):
             if not f.exists():
                 return self.send_json({"error": "not found"}, 404)
             d = json.loads(f.read_text(encoding="utf-8"))
-            for k in ("title", "pinned", "archived", "project", "section", "memory"):
+            for k in ("title", "pinned", "archived", "project", "section", "memory", "leads"):
                 if k in b:
                     d[k] = b[k]
             d["updated"] = d.get("updated", time.time()) if set(b) <= {"id", "pinned"} else time.time()
@@ -2995,7 +3017,8 @@ class H(BaseHTTPRequestHandler):
                             pass
 
     def _chat(self, d):
-        cloud.OV.set({"models": d.get("ai_models") or {}, "effort": d.get("ai_effort") or {},
+        pj = meta.project(d.get("project")) if d.get("project") else None
+        cloud.OV.set({"lead": clean_leads(d.get("leads")) or clean_leads((pj or {}).get("leads")), "models": d.get("ai_models") or {}, "effort": d.get("ai_effort") or {},
                       "tools": meta.leo()["tools"] if safe_id(d.get("conv") or "") == "leo" else {}})
         model = d.get("model") or "qwen3:14b"
         offline_fallback, headers_sent = False, False

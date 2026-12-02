@@ -28,6 +28,8 @@ function aiIcon(keys,big){ if(!keys.length) return '';
 async function loadMeta(){ const j=await jget('/api/projects'); if(j){ WS.projects=j.projects||[]; WS.sections=j.sections||[]; }
   WS.device=WS.device||await jget('/api/device'); window.DEVICE=WS.device; }
 const proj=id=>WS.projects.find(p=>p.id===id);
+window.NEO_proj=C=>proj(C&&C.project!==undefined?C.project:WS.proj);   // 이 채팅이 속한(새 채팅이면 속하게 될) 프로젝트
+window.NEO_saveProj=p=>saveProj(p);
 async function setMeta(id,patch){ await jp('/api/conv-meta',Object.assign({id},patch)); if(conv&&conv.id===id) Object.assign(conv,patch); await loadConvs(); }
 async function saveProj(p){ const r=await jp('/api/projects',p); await loadMeta(); renderConvs(); return r&&r.project; }
 async function saveSections(){ await jp('/api/sections',{sections:WS.sections}); }
