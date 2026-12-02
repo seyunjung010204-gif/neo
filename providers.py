@@ -496,6 +496,9 @@ def install(who):
     if not cmd:
         return {"error": "설치가 필요 없는 AI예요"}
     if WIN:
+        ps1 = Path(__file__).resolve().parent / "win_install.ps1"
+        if who in ("claude", "gemini") and ps1.exists():   # 진행률을 보여 주며 빠르게 받는 NEO 설치 (실패하면 안에서 공식 스크립트로)
+            cmd = f'& "{ps1}" {who}'
         cmd = WIN_FAST + cmd
     INSTALLING[who] = time.time()
     open_terminal(cmd, f"{AI[who]['name']} 설치")

@@ -24,12 +24,17 @@ jobs:
           curl -sSL -o py.tar.gz "https://github.com/astral-sh/python-build-standalone/releases/download/${PBS}/cpython-${PYV}+${PBS}-x86_64-pc-windows-msvc-install_only.tar.gz"
           mkdir -p dist/NEO && tar -xzf py.tar.gz -C dist/NEO
           dist/NEO/python/python.exe -m pip install --no-warn-script-location -r requirements.txt
+      - name: 윈도우 설치 스크립트 문법 확인
+        shell: powershell
+        run: |
+          $e = $null; [System.Management.Automation.Language.Parser]::ParseFile("$PWD\win_install.ps1", [ref]$null, [ref]$e) | Out-Null
+          if ($e) { $e | ForEach-Object { Write-Host $_ }; exit 1 }
       - name: 앱 파일 복사 · 글꼴 · 아이콘
         shell: bash
         run: |
           mkdir -p dist/NEO/app
           echo "{\"repo\": \"$GITHUB_REPOSITORY\"}" > update_source.json
-          cp -R *.py *.html *.js *.json VERSION requirements.txt toolkit skills_default dist/NEO/app/
+          cp -R *.py *.html *.js *.json *.ps1 VERSION requirements.txt toolkit skills_default dist/NEO/app/
           mkdir -p dist/NEO/app/toolkit/fonts
           for f in Regular Bold; do curl -sSL -o "dist/NEO/app/toolkit/fonts/NanumGothic-$f.ttf" "https://raw.githubusercontent.com/google/fonts/main/ofl/nanumgothic/NanumGothic-$f.ttf"; done
           python -m pip install pillow
@@ -89,7 +94,7 @@ jobs:
           set -e
           mkdir -p pkg
           echo "{\"repo\": \"$GITHUB_REPOSITORY\"}" > update_source.json
-          cp -R *.py *.html *.js *.json VERSION toolkit skills_default pkg/
+          cp -R *.py *.html *.js *.json *.ps1 VERSION toolkit skills_default pkg/
           # requirements.txt 는 이름을 바꿔 넣는다: 예전 업데이트 프로그램이 설치본(윈도우는 CRLF 줄바꿈)과 바이트로 비교해
           # '패키지가 바뀌었다'고 잘못 판단하고 업데이트를 멈추던 문제를 피한다. 새 업데이트 프로그램은 내용으로 비교한다.
           cp requirements.txt pkg/requirements.pkg.txt
