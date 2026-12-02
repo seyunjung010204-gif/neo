@@ -130,8 +130,23 @@ def status(who, quick=False, fresh=False):
     c = _ST.get(who)
     # 연결 안 된 AI 는 30초마다 다시 본다 (방금 로그인한 것이 바로 위쪽 탭에 나타나게)
     ttl = (600 if quick else 120) if (c and c[1].get("ready")) else 30
-    if c and not fresh and time.time() - c[0] < ttl:
-        return c[1]
+    if c and (time.time() - c[0] < (8 if fresh else ttl)):
+        return c[1]      # '새로 확인'도 8초 안에 다시 묻는 건 같은 결과를 돌려준다 (화면이 4초마다 물어봐도 프로그램을 계속 띄우지 않게)
+    lk = _LOCKS.setdefault(who, threading.Lock())
+    if not lk.acquire(blocking=False):      # 이미 확인 중이면 기다렸다가 그 결과를 쓴다 (같은 프로그램을 여러 개 띄우지 않는다)
+        with lk:
+            pass
+        return (_ST.get(who) or (0, {"installed": False, "logged_in": False, "plan": "", "plan_label": "", "ready": False, "note": ""}))[1]
+    try:
+        return _status(who, fresh)
+    finally:
+        lk.release()
+
+
+_LOCKS = {}
+
+
+def _status(who, fresh=False):
     s = {"installed": False, "logged_in": False, "plan": "", "note": ""}
     if who == "liner":
         key = ((settings().get("liner") or {}).get("key") or "").strip()
@@ -140,6 +155,14 @@ def status(who, quick=False, fresh=False):
     else:
         b = bin_of(who)
         s["installed"] = bool(b)
+        if b and installing(who):
+            try:
+                fresh_file = time.time() - os.path.getmtime(b) < 45
+            except OSError:
+                fresh_file = True
+            if fresh_file:          # 설치 프로그램이 아직 파일을 쓰는 중 — 실행하면 잠겨서 설치가 막힌다
+                s.update(installed=False, note="설치하는 중이에요")
+                b = None
         if b and who == "claude":
             rc, out = _run([b, "auth", "status"])
             try:
@@ -211,7 +234,10 @@ def all_status(fresh=False):
         t.start()
         ths.append(t)
     for t in ths:
-        t.join(20)
+        t.join(30)
+    for w in ORDER:            # 오래 걸리는 확인은 지난 결과로 채운다 (화면에서 빠지지 않게)
+        if w not in out:
+            out[w] = (_ST.get(w) or (0, {"installed": False, "logged_in": False, "plan": "", "plan_label": "", "ready": False, "note": "확인하는 중이에요"}))[1]
     return out
 
 
@@ -367,12 +393,12 @@ INSTALL = {
     "claude": {"mac": "curl -fsSL https://claude.ai/install.sh | bash",
                # 윈도우의 Claude Code 는 Git(Git Bash)이 있어야 돌아간다 → 없으면 먼저 설치
                "win": "if (-not (Get-Command git -ErrorAction SilentlyContinue)) { Write-Host 'Claude 에 필요한 Git 을 먼저 설치할게요...'; "
-                      "winget install -e --id Git.Git --accept-source-agreements --accept-package-agreements; $env:Path += ';C:\\Program Files\\Git\\cmd' }; "
+                      "winget install -e --id Git.Git --silent --disable-interactivity --accept-source-agreements --accept-package-agreements; $env:Path += ';C:\\Program Files\\Git\\cmd' }; "
                       "Write-Host 'Claude 설치 파일을 받는 중이에요 (1~3분). 화면이 멈춘 것처럼 보여도 기다려 주세요...'; "
                       "irm https://claude.ai/install.ps1 | iex; Write-Host ''; Write-Host '끝났어요. 이 창을 닫고 NEO에서 [내 계정으로 로그인]을 눌러 주세요.'"},
     "codex": {"mac": "brew install --cask codex || echo 'Homebrew가 없으면 https://developers.openai.com/codex 에서 설치해 주세요'",
               # 윈도우: 공식 스크립트는 기본 PowerShell 5.1 에서 'OSArchitecture' 오류 → npm.cmd 로 설치 (ps1 실행 정책도 피함)
-              "win": "$npm = (Get-Command npm.cmd -ErrorAction SilentlyContinue).Source; if (-not $npm -and (Test-Path \"$env:ProgramFiles\\nodejs\\npm.cmd\")) { $npm = \"$env:ProgramFiles\\nodejs\\npm.cmd\" }; if ($npm) { & $npm install -g @openai/codex; Write-Host ''; Write-Host '끝났어요. 이 창을 닫고 NEO에서 [내 계정으로 로그인]을 눌러 주세요.' } else { Write-Host 'Node.js 를 먼저 설치할게요. 끝나면 이 창을 닫고 NEO에서 다시 [설치하기]를 눌러 주세요.'; winget install -e --id OpenJS.NodeJS.LTS --accept-source-agreements --accept-package-agreements }"},
+              "win": "$npm = (Get-Command npm.cmd -ErrorAction SilentlyContinue).Source; if (-not $npm -and (Test-Path \"$env:ProgramFiles\\nodejs\\npm.cmd\")) { $npm = \"$env:ProgramFiles\\nodejs\\npm.cmd\" }; if ($npm) { & $npm install -g @openai/codex; Write-Host ''; Write-Host '끝났어요. 이 창을 닫고 NEO에서 [내 계정으로 로그인]을 눌러 주세요.' } else { Write-Host 'Node.js 를 먼저 설치할게요. 끝나면 이 창을 닫고 NEO에서 다시 [설치하기]를 눌러 주세요.'; winget install -e --id OpenJS.NodeJS.LTS --silent --disable-interactivity --accept-source-agreements --accept-package-agreements }"},
     "gemini": {"mac": "brew install --cask antigravity-cli || curl -fsSL https://antigravity.google/cli/install.sh | bash",
                "win": "Write-Host 'Google Antigravity CLI(Gemini) 를 설치할게요...'; irm https://antigravity.google/cli/install.ps1 | iex; "
                       "Write-Host ''; Write-Host '끝났어요. 이 창을 닫고 NEO에서 [내 계정으로 로그인]을 눌러 주세요.'"},
@@ -456,10 +482,22 @@ def open_terminal(command, title="NEO"):
         subprocess.Popen(["x-terminal-emulator", "-e", "bash", "-lc", command + "; exec bash"])
 
 
+# 윈도우 기본 PowerShell 5.1 은 내려받을 때 진행 막대를 그리느라 수십 배 느려진다 → 끄고, 오래된 TLS 기본값도 1.2로
+WIN_FAST = "$ProgressPreference = 'SilentlyContinue'; [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12; "
+INSTALLING = {}   # 설치 창을 띄운 시각 — 설치 중에는 그 AI 프로그램을 실행해 보지 않는다 (윈도우에서 파일이 잠겨 설치가 느려지거나 실패)
+
+
+def installing(who):
+    return time.time() - INSTALLING.get(who, 0) < 900
+
+
 def install(who):
     cmd = INSTALL.get(who, {}).get("win" if WIN else "mac")
     if not cmd:
         return {"error": "설치가 필요 없는 AI예요"}
+    if WIN:
+        cmd = WIN_FAST + cmd
+    INSTALLING[who] = time.time()
     open_terminal(cmd, f"{AI[who]['name']} 설치")
     _ST.pop(who, None)
     return {"ok": True, "command": cmd}
