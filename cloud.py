@@ -896,6 +896,17 @@ def liner_on(who):
 
 
 def _cmd(who, prompt, work, edit, images, outfile):
+    if (OV.get() or {}).get("coding_exam"):
+        binary = providers.launch(BIN[who])
+        if who == "claude":
+            return [*binary, "-p", prompt, "--output-format", "stream-json", "--verbose", "--model", model_of(who),
+                    "--effort", effort_of(who, False), "--tools", "", "--strict-mcp-config",
+                    "--mcp-config", '{"mcpServers":{}}', "--no-chrome", "--no-session-persistence"], None
+        if who == "codex":
+            return [*binary, "exec", "--skip-git-repo-check", "--ignore-user-config", "--ephemeral", "--json",
+                    "-C", str(work), "-m", model_of(who), "-c", 'web_search="disabled"', "-c", 'forced_login_method="chatgpt"',
+                    "-c", 'model_reasoning_effort="%s"' % effort_of(who, False), "-s", "read-only", "-o", outfile, "-"], prompt
+        raise ValueError(who)
     if who == "claude":
         fetch, deny = site_rules_claude()
         tools = "WebSearch," + fetch + "Read,Glob,Grep,Skill" + (",Edit,Write,Bash,NotebookEdit" if edit else "")

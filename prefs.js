@@ -65,13 +65,65 @@ PAGES.features=box=>{
   ${row('파일 생성 중 인터넷 사용','기본으로 없는 도구가 필요하면 AI가 내려받아 써요(pip·npm 등). 온라인 접속에는 보안 위험이 따르니 결과를 꼭 확인하세요.',sw('fNet',get('feat_files_net',true)))}
   ${row('허용된 웹사이트',get('site_default','allow')==='block'?`허용한 사이트 ${Object.values(get('site_rules',{})).filter(v=>v!=='block').length}곳만`:'모든 웹사이트'+(Object.values(get('site_rules',{})).some(v=>v==='block')?' (차단 목록 제외)':''),'<button class="pbtn" id="fSites">관리</button>')}
   </div>
-  ${row('디자인 시스템','디자인·프레젠테이션·프로토타입·웹페이지를 만들 때 쓸 색상·글꼴·컴포넌트 규칙이에요. 모든 AI가 따라요.','<button class="pbtn" id="fDs">관리</button>')}`;
+  ${row('디자인 시스템','디자인·프레젠테이션·프로토타입·웹페이지를 만들 때 쓸 색상·글꼴·컴포넌트 규칙이에요. 모든 AI가 따라요.','<button class="pbtn" id="fDs">관리</button>')}
+  ${row('코딩 시험 채점 환경','Docker는 AI가 만든 코드를 내 작업 폴더와 분리해서 실행하는 도구예요. 학습 → Nexus 코딩 시험의 자동 채점을 사용할 때만 필요해요.','<button class="pbtn" id="fDocker">Docker 설정</button>')}`;
   bindSw(box,'fArt','feat_artifacts','아티팩트 창을 켰어요','아티팩트 창을 껐어요');
   bindSw(box,'fChart','feat_charts','채팅 안 차트·다이어그램을 켰어요','차트·다이어그램을 껐어요');
   box.querySelector('#fFile').onchange=async e=>{ await setp('feat_files',e.target.checked,e.target.checked?'파일 생성을 켰어요':'파일 생성을 껐어요'); PAGES.features(box); };
   bindSw(box,'fNet','feat_files_net','파일 만들 때 인터넷 사용을 허용했어요','파일 만들 때 인터넷을 쓰지 않아요');
   box.querySelector('#fSites').onclick=()=>setPage('browser');
-  box.querySelector('#fDs').onclick=()=>designSheet(()=>PAGES.features(box)); };
+  box.querySelector('#fDs').onclick=()=>designSheet(()=>PAGES.features(box));
+  box.querySelector('#fDocker').onclick=dockerSheet; };
+
+function dockerSheet(){
+  const urls={
+    windows:'https://docs.docker.com/desktop/setup/install/windows-install/',
+    mac:'https://docs.docker.com/desktop/setup/install/mac-install/',
+    linux:'https://docs.docker.com/desktop/setup/install/linux/',
+  };
+  const m=mini(`<h3>Docker와 코딩 시험 채점</h3>
+    <p class="psub">Docker는 코드를 별도 공간에서 실행하는 도구예요. NEO는 AI가 만든 코드를 그 안에서 돌려 실제 출력이 기대 출력과 같은지 확인해요. 채점 중에는 인터넷과 내 작업 폴더에 접근할 수 없어요.</p>
+    <p class="psub">코딩 시험을 쓸 때만 Docker Desktop을 설치하고 실행해 주세요. 설치에는 저장 공간이 필요하고, 언어별 채점 이미지는 아래에서 원하는 것만 받을 수 있어요.</p>
+    <p><a id="dockerInstall" href="https://www.docker.com/products/docker-desktop/" target="_blank" rel="noopener noreferrer">Docker Desktop 공식 설치</a></p>
+    <label class="pl" for="dockerLang">준비할 채점 언어</label>
+    ${sel('dockerLang',[['python','Python 3'],['javascript','JavaScript (Node.js)']],'python')}
+    <p class="psub" id="dockerStatus" role="status">준비 상태를 확인하는 중이에요…</p>
+    <div class="prow"><button class="pbtn" id="dockerRefresh">다시 확인</button>
+    <button class="pbtn primary" id="dockerPrepare" disabled>채점 이미지 받기</button><button class="pbtn" data-x>닫기</button></div>`);
+  const status=m.querySelector('#dockerStatus'), lang=m.querySelector('#dockerLang'), guide=m.querySelector('#dockerInstall');
+  const refresh=m.querySelector('#dockerRefresh'), pull=m.querySelector('#dockerPrepare');
+  let state=null, busy=false;
+  const show=()=>{
+    if(!state||busy) return;
+    if(urls[state.platform]) guide.href=urls[state.platform];
+    const tag=lang.value==='python'?'python:3.12-slim':'node:22-bookworm-slim';
+    const ready=!!(state.images||{})[lang.value];
+    status.textContent=state.ready?(ready?tag+' 준비됐어요.':tag+' 이미지를 받으면 채점할 수 있어요.'):(state.error||'Docker 상태를 확인하지 못했어요.');
+    pull.disabled=!state.ready||ready;
+  };
+  const inspect=async()=>{
+    if(busy) return;
+    busy=true; pull.disabled=true; refresh.disabled=true;
+    status.textContent='준비 상태를 확인하는 중이에요…';
+    try{ state=await J('/api/coding-exam/docker'); }
+    catch(e){ state={ready:false,error:'Docker 상태를 확인하지 못했어요.'}; }
+    finally{ busy=false; refresh.disabled=false; show(); }
+  };
+  lang.onchange=show; refresh.onclick=inspect;
+  pull.onclick=async()=>{
+    if(busy||!state||!state.ready) return;
+    busy=true; pull.disabled=true; refresh.disabled=true; lang.disabled=true;
+    status.textContent='공식 채점 이미지를 받는 중이에요…';
+    try{
+      const result=await POST('/api/coding-exam/docker-image',{language:lang.value});
+      if(result.error){ status.textContent=result.error; pull.disabled=false; return; }
+      state=await J('/api/coding-exam/docker');
+      busy=false; show();
+    }catch(e){ status.textContent='채점 이미지 다운로드를 확인하지 못했어요.'; pull.disabled=false; }
+    finally{ busy=false; refresh.disabled=false; lang.disabled=false; }
+  };
+  inspect();
+}
 
 function designSheet(done){ const ds=Object.assign({name:'',colors:'',fonts:'',notes:''},get('design_system',{}));
   const m=mini(`<h3>디자인 시스템</h3><p class="psub">비워 두면 AI가 알아서 골라요. 예: 색상 “주색 #5E5CE6, 배경 #0F0F12, 강조 #FF6FB5” · 글꼴 “Pretendard, 제목 Bold”</p>

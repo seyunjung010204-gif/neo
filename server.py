@@ -875,6 +875,8 @@ import publish
 import account
 import osutil
 import providers
+import tempfile
+import neo_coding_exam
 import neo_gemini_helper
 import updater
 import devserver
@@ -1528,8 +1530,12 @@ class CloudRun:
                 streamed.append(data)
                 self.emit({"message": {"role": "assistant", "content": data}})
         try:
+            exam = bool((cloud.OV.get() or {}).get("coding_exam"))
             api_role = role in ("의견", "자료 조사", "설계")
-            if who == "gemini" and self.gemini_api_helper and api_role:
+            if who == "gemini" and exam:
+                out, model = neo_gemini_helper.answer(prompt, stop, timeout)
+                on("step", f"Gemini API · {model}")
+            elif who == "gemini" and self.gemini_api_helper and api_role:
                 # The API teammate gets the selected request and no files, shell, or local connectors.
                 out, model = neo_gemini_helper.answer(
                     f"NEO Nexus 팀원 역할: {role}. 로컬 파일과 검색 도구는 사용할 수 없어요. "
@@ -1537,7 +1543,8 @@ class CloudRun:
                 )
                 on("step", f"Gemini API · {model}")
             else:
-                out = cloud.run_agent(who, prompt, self.work, edit=edit, images=images, on_event=on, timeout=timeout, stop=stop)
+                out = cloud.run_agent(who, prompt, self.work, edit=edit, images=images, on_event=on,
+                                      timeout=timeout, stop=stop, _retry=not exam)
             ok = True
         except Exception as e:
             out, ok = f"[오류] {e}", False
@@ -1671,8 +1678,94 @@ class CloudRun:
         finally:
             self.finished.set()
 
+    def _run_exam(self):
+        d = self.d
+        last = next((m for m in reversed(d.get("messages", [])) if m.get("role") == "user"), {})
+        problem = last.get("content")
+        if not isinstance(problem, str) or not problem.strip() or len(problem.encode("utf-8")) > 24000 or last.get("images"):
+            raise neo_coding_exam.ExamError("시험 문제를 24KiB 이내의 텍스트로 입력해 주세요.")
+        language, cases = neo_coding_exam.read_config(d["coding_exam"])
+        judge = neo_coding_exam.DockerJudge(
+            neo_coding_exam.docker_executable(osutil.which),
+            language, cases, self.stop, osutil.no_window,
+        )
+        self.emit({"badge": "코딩 시험 · 자동 채점 환경 확인"})
+        judge.prepare()
+
+        chosen = set(providers.chosen())
+        configured = lead_cfg()
+        team = d.get("team")
+        if not isinstance(team, list):
+            team = cloud.settings().get("main_team") or list(chosen)
+        selected = {w for w in team if isinstance(w, str) and w in chosen}
+
+        def ready(who):
+            if who not in chosen or who not in ("claude", "codex", "gemini") or cloud.cooling(who):
+                return False
+            if who == "gemini":
+                return neo_gemini_helper.configured()
+            return providers.status(who, quick=True).get("ready")
+
+        main = None
+        preferred = d.get("lead") or configured.get("code") or configured.get("all")
+        if isinstance(preferred, str) and preferred != "auto":
+            if ready(preferred):
+                main = preferred
+            else:
+                backup = configured.get("sub")
+                if isinstance(backup, str) and ready(backup):
+                    main = backup
+                    self.emit({"badge": f"코딩 시험 · 백업 {cloud.NAMES[main]}로 시작"})
+                else:
+                    raise neo_coding_exam.ExamError("선택한 메인 AI를 사용할 수 없어요. Nexus에서 연결 상태나 백업 AI를 확인해 주세요.")
+        if main is None:
+            candidates = [w for w in providers.ORDER if w in selected and ready(w)]
+            if not candidates:
+                raise neo_coding_exam.ExamError("코딩 시험을 실행할 AI가 없어요. Nexus 팀의 연결 상태를 확인해 주세요.")
+            main = pick_lead(candidates, "code")
+
+        def reviewers():
+            return pick_helpers([w for w in providers.ORDER if w != main and w in selected and ready(w)], "code", len(selected))
+
+        def ask(who, stage, prompt):
+            result, ok = self.agent(who, stage, prompt, timeout=60 if stage == "Eco 검토" else 120)
+            return result if ok else ""
+
+        def review_many(people, prompt):
+            jobs = [((who, "Full 검토", prompt), {"timeout": 60}) for who in people]
+            return [note for note, ok in self.parallel(jobs, grace=20, min_jobs=2) if ok]
+
+        self.emit({"badge": f"코딩 시험 · 메인 {cloud.NAMES[main]}"})
+        started = time.monotonic()
+        cx = cloud.OV.set(dict(cloud.OV.get() or {}, coding_exam=True, tools={}))
+        try:
+            with tempfile.TemporaryDirectory(prefix="neo-coding-exam-") as directory:
+                self.work = Path(directory)
+                result = neo_coding_exam.solve(problem, language, main, reviewers, ask, review_many, judge.check,
+                                              lambda msg: self.emit({"badge": f"코딩 시험 · {msg}"}), self.stop)
+        finally:
+            cloud.OV.reset(cx)
+
+        best = result.best
+        text = f"**{'입력한 테스트 통과' if best.check.ok else '입력한 테스트 미통과'}** · {best.check.summary()} · {best.stage} · {time.monotonic() - started:.1f}초"
+        if result.notice:
+            text += f"\n\n{result.notice}"
+        if best.code:
+            fence = "`" * (1 + max([2] + [len(s) for s in re.findall(r"`{3,}", best.code)]))
+            text += f"\n\n{fence}{language}\n{best.code}\n{fence}"
+        self.emit({"message": {"role": "assistant", "content": text}})
+        self.answered = True
+
     def _run(self):
         d = self.d
+        if d.get("coding_exam") is not None:
+            try:
+                self._run_exam()
+            except neo_coding_exam.ExamCancelled:
+                return
+            except neo_coding_exam.ExamError as error:
+                self.emit({"error": str(error)})
+            return
         msgs = d.get("messages", [])
         last = next((m for m in reversed(msgs) if m.get("role") == "user"), {})
         text = last.get("content", "")
@@ -2015,6 +2108,10 @@ class H(BaseHTTPRequestHandler):
             self.send_header("Content-Length", str(len(b)))
             self.end_headers()
             return self.wfile.write(b)
+        if p == "/api/coding-exam/docker":
+            support = neo_coding_exam.docker_status(neo_coding_exam.docker_executable(osutil.which), osutil.no_window)
+            support["platform"] = "windows" if osutil.WIN else "mac" if osutil.MAC else "linux"
+            return self.send_json(support)
         if p == "/api/ai/status":
             st = cloud.settings()
             stats = providers.all_status(fresh="fresh=1" in self.path)
@@ -2729,6 +2826,13 @@ class H(BaseHTTPRequestHandler):
                 return self.send_json({"ok": True, **r})
             except Exception as e:
                 return self.send_json({"ok": False, "error": str(e)}, 400)
+        if self.path == "/api/coding-exam/docker-image":
+            language = self.body().get("language")
+            try:
+                return self.send_json(neo_coding_exam.pull_language_image(
+                    neo_coding_exam.docker_executable(osutil.which), language, osutil.no_window))
+            except neo_coding_exam.ExamError as error:
+                return self.send_json({"error": str(error)}, 400)
         if self.path.startswith("/api/ai/"):
             b = self.body()
             act = self.path.rsplit("/", 1)[1]
@@ -3058,6 +3162,16 @@ class H(BaseHTTPRequestHandler):
                       "tools": meta.leo()["tools"] if safe_id(d.get("conv") or "") == "leo" else {}})
         model = d.get("model") or "qwen3:14b"
         offline_fallback, headers_sent = False, False
+        if d.get("coding_exam") is not None:
+            self.send_response(200)
+            self.send_header("Content-Type", "application/x-ndjson; charset=utf-8")
+            self.send_header("Cache-Control", "no-cache")
+            self.end_headers()
+            if d.get("study") is True and model == "cloud:meeting":
+                CloudRun(self, d, "meeting").run()
+            else:
+                self.emit({"error": "학습 모드의 Nexus에서 코딩 시험을 시작해 주세요."})
+            return
         if model.startswith("cloud:"):
             if cloud.online(max_age=8):
                 self.send_response(200)
