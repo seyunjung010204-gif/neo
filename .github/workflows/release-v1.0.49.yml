@@ -1,0 +1,38 @@
+name: Start NEO v1.0.49 release
+
+on:
+  push:
+    branches: [codex/release-v1.0.49]
+    paths: [.github/workflows/release-v1.0.49.yml]
+
+permissions:
+  contents: write
+  actions: write
+
+jobs:
+  release-tag:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ github.token }}
+      RELEASE_TAG: v1.0.49
+      MERGED_SHA: 1f76837186a5e2fa646834bdb8ac46f4c7582880
+    steps:
+      - name: Verify main, create tag and start the existing release build
+        shell: bash
+        run: |
+          set -euo pipefail
+          repo="repos/$GITHUB_REPOSITORY"
+          main_sha=$(gh api "$repo/git/ref/heads/main" --jq '.object.sha')
+          if [[ "$main_sha" != "$MERGED_SHA" ]]; then
+            echo "main changed since PR #1 was merged." >&2
+            exit 1
+          fi
+          tag_sha=$(gh api "$repo/git/matching-refs/tags/$RELEASE_TAG" --jq '.[] | select(.ref == "refs/tags/v1.0.49") | .object.sha')
+          if [[ -z "$tag_sha" ]]; then
+            gh api --method POST "$repo/git/refs" -f ref="refs/tags/$RELEASE_TAG" -f sha="$MERGED_SHA"
+          elif [[ "$tag_sha" != "$MERGED_SHA" ]]; then
+            echo "The release tag already points to another commit." >&2
+            exit 1
+          fi
+          gh api --method POST "$repo/actions/workflows/build.yml/dispatches" -f ref="$RELEASE_TAG"
