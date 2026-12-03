@@ -709,6 +709,13 @@ kbd{display:inline-block;min-width:24px;padding:3px 8px;border-radius:6px;backgr
 .pmini-p{background:var(--card);border-radius:16px;box-shadow:var(--shadow);width:min(520px,92vw);padding:22px}.pmini-p h3{margin:0 0 6px}
 .pmini-p .pl{display:block;font-size:12.5px;font-weight:600;margin:12px 0 5px}.pmini-p input,.pmini-p textarea{width:100%;box-sizing:border-box;border-radius:9px;border:.5px solid var(--line);background:var(--fill);color:var(--text);padding:8px 10px;font:inherit;font-size:13.5px;resize:vertical}
 @media (max-width:760px){#setSheet .panel.big{grid-template-columns:1fr;grid-template-rows:auto 1fr}.panel.big .snl{grid-row:1;display:flex;overflow-x:auto;padding:8px;border-right:0;border-bottom:.5px solid var(--line)}.panel.big .snl-h{display:none}.panel.big .snl button{width:auto;flex:none}.panel.big .sbd{grid-column:1;grid-row:2;padding:18px 16px}}
+#codingExamDialog{z-index:30}
+#codingExamDialog .pmini-p{box-sizing:border-box;max-height:90vh;max-height:90dvh;overflow:auto}
+#codingExamDialog [data-exam-cases]{display:grid;gap:8px;margin:10px 0}
+#codingExamDialog fieldset{min-width:0;border:.5px solid var(--line);border-radius:9px;padding:8px 10px;display:grid;gap:6px}
+#codingExamDialog fieldset label{display:grid;gap:4px;font-size:12.5px}
+#codingExamDialog fieldset button{justify-self:start}
+.nx-exam{margin:6px 8px}
 /* ---------- 차트 · 다이어그램 · LEO 할 일 · 전환 제안 ---------- */
 .pviz{margin:8px 0;padding:14px;border:.5px solid var(--line);border-radius:12px;background:var(--fill);overflow-x:auto}
 .pviz svg{max-width:min(100%,560px);max-height:320px;height:auto;display:block;margin:0 auto}
@@ -1065,12 +1072,13 @@ function md(src){
   const cells = l => l.trim().replace(/^\|/,'').replace(/\|$/,'').split('|').map(c=>inline(c.trim()));
   while(i<lines.length){
     let l = lines[i];
-    const fence = l.match(/^\s*```\s*([\w+#.-]*)/);
+    const fence = l.match(/^\s*(`{3,})\s*([\w+#.-]*)/);
     if(fence){ let code=[]; i++;
-      while(i<lines.length && !/^\s*```\s*$/.test(lines[i])) code.push(lines[i++]);
+      const closing=new RegExp('^\\s*`{'+fence[1].length+',}\\s*$');
+      while(i<lines.length && !closing.test(lines[i])) code.push(lines[i++]);
       const open=i>=lines.length; i++;
-      if((fence[1]||'').toLowerCase()==='map'){ out.push(open?'<div class="mapw wait">지도 준비 중…</div>':`<div class="mapw" data-places="${esc(code.join('\n'))}"></div>`); if(open) break; continue; }
-      out.push(`<div class="cb"><div class="ch"><span>${esc(fence[1]||'')}</span><button class="act copy">${ic('copy')}복사</button></div><pre><code>${esc(code.join('\n'))}</code></pre></div>`);
+      if((fence[2]||'').toLowerCase()==='map'){ out.push(open?'<div class="mapw wait">지도 준비 중…</div>':`<div class="mapw" data-places="${esc(code.join('\n'))}"></div>`); if(open) break; continue; }
+      out.push(`<div class="cb"><div class="ch"><span>${esc(fence[2]||'')}</span><button class="act copy">${ic('copy')}복사</button></div><pre><code>${esc(code.join('\n'))}</code></pre></div>`);
       if(open) break; continue; }
     if(/^\s*$/.test(l)){i++;continue}
     let h = l.match(/^(#{1,6})\s+(.*)/); if(h){const n=Math.min(h[1].length,4);out.push(`<h${n}>${inline(h[2])}</h${n}>`);i++;continue}
@@ -1410,10 +1418,10 @@ function histContent(m){ if(!m.parts) return m.content||'';
 function scrollDown(force){ const s=$('#scroll'); if(force||s.scrollHeight-s.scrollTop-s.clientHeight<160){ s.style.scrollBehavior='auto'; s.scrollTop=s.scrollHeight; s.style.scrollBehavior=''; } }
 
 /* ---------------- send / stream ---------------- */
-function submit(){
+function submit(opt={}){
   let text=composer.ta.value.trim(); if(!text && !pending.length) return;
   slashClose(); const shown=text;
-  if(text.startsWith('/')){ const r=slashRun(text); if(r===true){ composer.ta.value=''; composer.ta.style.height='auto'; return; } if(typeof r==='string') text=r; }
+  if(!opt.exam&&text.startsWith('/')){ const r=slashRun(text); if(r===true){ composer.ta.value=''; composer.ta.style.height='auto'; return; } if(typeof r==='string') text=r; }
   if(pending.some(f=>f.loading)){ toast('파일을 읽는 중이에요. 잠시만요'); return; }
   const texts=pending.filter(f=>!f.image), imgs=pending.filter(f=>f.image);
   let content=text || (imgs.length?'이 이미지를 보고 처리해줘.':'');
@@ -1421,9 +1429,18 @@ function submit(){
   const display=shown+(texts.length?'\n\n'+texts.map(f=>'· '+f.name).join('\n'):'');
   if(!conv){ conv={id:'c'+Date.now().toString(36)+Math.random().toString(36).slice(2,6), title:(text||pending[0].name).slice(0,40), messages:[], folder, kind}; if(nextLeads){ conv.leads=nextLeads; nextLeads=null; } if(window.NEO_NEXT){ Object.assign(conv,window.NEO_NEXT); window.NEO_NEXT=null; } }
   const um={role:'user',content,display}; if(imgs.length) um.images=imgs.map(f=>f.image.split(',')[1]);
+  if(opt.exam) um.codingExam=true;
   conv.messages.push(um); composer.ta.value=''; composer.ta.style.height='auto'; pending=[];
-  render(); generate();
+  render(); generate(conv,opt);
 }
+window.NEO_submitCodingExam=(problem,exam)=>{
+  if(busy||conv&&RUNS[conv.id]){ toast('현재 답변을 마친 뒤 시험을 시작해 주세요'); return false; }
+  if(pending.length){ toast('코딩 시험은 문제 텍스트와 채점 사례를 사용해요. 첨부를 먼저 빼 주세요'); return false; }
+  if(!(conv&&conv.study)&&!(!conv&&window.NEO_NEXT&&NEO_NEXT.study)) return false;
+  composer.ta.value=problem;
+  submit({model:'cloud:meeting',exam});
+  return true;
+};
 function stop(c=conv){ const r=c&&RUNS[c.id]; if(r) r.ctrl.abort(); }
 // 다른 화면(제보 탭 등)에서 Nexus 작업을 새 대화로 시작
 window.NEO_startTask=(text,f,k)=>{
@@ -1455,14 +1472,24 @@ function paintAI(m){
 }
 const curModel=()=>model;
 async function generate(C=conv, opt={}){
+  const examProblem=[...(C.messages||[])].reverse().find(m=>m.role==='user');
+  if(!opt.exam&&!opt.side&&examProblem&&examProblem.codingExam){
+    if(window.NEO_openCodingExam) window.NEO_openCodingExam(examProblem.display||examProblem.content,true);
+    return;
+  }
   const model=opt.model||curModel();   // 창(사이드·서브)에서 고른 AI가 있으면 그것으로
   if(!model){ toast('설치된 엔진이 없어요'); return; }
   if(RUNS[C.id]) return;
-  if(!opt.side && (C.kind||kind)==='code' && !caps(model).includes('tools') && MODELS.some(m=>m.name==='gpt-oss:20b')){ setModel('gpt-oss:20b',true); toast('코드 작업은 파일을 다룰 수 있는 ‘정밀’ 엔진으로 진행해요'); }
+  if(!opt.exam && !opt.side && (C.kind||kind)==='code' && !caps(model).includes('tools') && MODELS.some(m=>m.name==='gpt-oss:20b')){ setModel('gpt-oss:20b',true); toast('코드 작업은 파일을 다룰 수 있는 ‘정밀’ 엔진으로 진행해요'); }
   const sub=!!opt.sub, panel=opt.side&&!sub, fd=sub?(C.folder||''):folder;
   const req={model,conv:C.id,project:C.project||'',lead:C._lead||undefined,leads:leadsOf(C).from?leadsOf(C):undefined,study:C.study||undefined,screen:window.NEO_SCREEN||undefined,skill:panel||sub?'':mode,think:useFocus,tools:panel?false:!!fd,folder:panel?'':fd,kind:panel?'chat':(C.kind||kind),
     depth:opt.depth||depthNow(), ai_models:opt.ai_models, ai_effort:opt.ai_effort, team:opt.team||(model==='cloud:meeting'&&CSET&&CSET.main_team&&CSET.main_team.length?mainTeam():undefined),
     messages:(opt.context||[]).concat(C.compactAt?[{role:'user',content:'[앞선 대화 요약 — 이것을 이어받아 계속한다]\n'+C.compact},{role:'assistant',content:'요약을 확인했어요. 이어서 할게요.'}].concat(C.messages.slice(C.compactAt)):C.messages).filter(m=>!m.compactNote).map(m=>{const o={role:m.role,content:m.role==='assistant'?histContent(m):m.content}; if(m.images)o.images=m.images; return o;})};
+  if(opt.exam){
+    req.coding_exam=opt.exam;
+    req.messages=[{role:'user',content:examProblem.content}];
+    req.screen=undefined; req.folder=''; req.tools=false; req.skill='';
+  }
   if(!opt.side){ C.model=model; C.skill=mode; save(C); } else if(sub){ C.model=model; save(C); }     // 질문을 먼저 저장 → 답변 중에 다른 대화로 가도 목록에 남는다
   delete C._lead;
   const ai={role:'assistant',content:'',thinking:'',parts:[],live:true,wait:'준비하는 중…'}; C.messages.push(ai);
@@ -2039,7 +2066,9 @@ function openNexusMenu(btn){
   let who=all(); let m=$('#metaMenu'); if(m){ const same=m.dataset.k==='nexus'; m.remove(); if(same) return; }
   m=document.createElement('div'); m.id='metaMenu'; m.className='localmenu metamenu nxmenu'; m.dataset.k='nexus';
   const draw=()=>{ const eco=!!(CSET&&CSET.eco);
-    m.innerHTML=`<div class="nx-mode"><button class="${eco?'':'on'}" data-eco="0"><b>Full</b><span>모든 AI가 한꺼번에 · 크레딧 많이 씀</span></button><button class="${eco?'on':''}" data-eco="1"><b>🌿 Eco</b><span>역할을 나눠서 · 크레딧 절약</span></button></div>`
+    const studyMode=!!(conv&&conv.study||!conv&&window.NEO_NEXT&&NEO_NEXT.study);
+    m.innerHTML=(studyMode?'<button class="pbtn nx-exam" type="button">AI 코딩 시험</button>':'')
+      +`<div class="nx-mode"><button class="${eco?'':'on'}" data-eco="0"><b>Full</b><span>모든 AI가 한꺼번에 · 크레딧 많이 씀</span></button><button class="${eco?'on':''}" data-eco="1"><b>🌿 Eco</b><span>역할을 나눠서 · 크레딧 절약</span></button></div>`
       +'<div class="lmh">팀 프리셋</div><div class="nx-pre" style="display:flex;gap:5px;flex-wrap:wrap;padding:0 8px 6px">'+presets().map((p,i)=>`<button class="pbtn nx-p" data-i="${i}" title="눌러서 적용 · 길게 누르면 삭제">${esc(p.name)}</button>`).join('')+'<button class="pbtn nx-padd">+ 지금 팀 저장</button></div>'
       +leadBox()
       +'<div class="lmh">Nexus 팀 · 아이콘을 눌러 넣고 빼기</div>'+who.map(k=>{ const cur=CSET.current[k], eff=(CSET.effort_current||{})[k]||'auto', lv=((CSET.effort_choices||{})[k]||{})[cur]||[], inT=saved().includes(k), off=!(NET.agents||{})[k], back=off?coolAt(k):'';
@@ -2047,6 +2076,8 @@ function openNexusMenu(btn){
         ${off?`<span style="font-size:12px;color:var(--sub)">사용량 한도 · ${esc(back)}에 복구</span><button class="pbtn nx-retry">다시 시도</button></div>`:`<select class="nx-sel nx-m" aria-label="${AIW[k].n} 모델">${(CSET.choices[k]||[]).map(([id,lab])=>`<option value="${esc(id)}" ${id===cur?'selected':''}>${esc(lab)}</option>`).join('')}</select>
         <select class="nx-sel nx-e" aria-label="${AIW[k].n} 사고 수준">${lv.map(([id,lab])=>`<option value="${esc(id)}" ${id===eff?'selected':''}>${esc(lab)}</option>`).join('')}</select></div>`}`; }).join('')
       +'<div class="mm-foot">사고 수준이 높을수록 깊게 생각하지만 느리고 사용량을 더 써요 · AI 추가·삭제는 설정에서</div>';
+    const examButton=m.querySelector('.nx-exam');
+    if(examButton) examButton.onclick=()=>{ m.remove(); if(window.NEO_openCodingExam) window.NEO_openCodingExam(); };
     m.querySelectorAll('[data-ls]').forEach(b=>b.onclick=()=>{ leadScope=b.dataset.ls; draw(); });
     const lm=m.querySelector('.nx-lm'), lsb=m.querySelector('.nx-ls');
     lm.onchange=async()=>{ const v=lm.value, keep=(leadScope==='proj'?(leadProj()||{}).leads:convLeads())||leadsOf(); await saveLeads(v?{main:v,sub:v==='auto'||keep.sub===v?'':keep.sub||''}:null); draw(); };

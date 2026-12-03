@@ -539,6 +539,69 @@ function leoEdit(){ const v=LEO||{}; const t=v.tools||{};
     tools:{browser:q('#lB').checked,computer:q('#lM').checked,github:q('#lG').checked}})); b.remove(); toast('저장했어요 · 다음부터는 설정 → LEO에서 바꿀 수 있어요'); const o=document.querySelector('.leohd'); if(o) o.remove(); deco(); }; }
 window.NEO_leoSaved=v=>{ LEO=Object.assign(LEO||{},v); const o=document.querySelector('.leohd'); if(o) o.remove(); deco(); };
 window.NEO_leo=()=>LEO;
+
+window.NEO_openCodingExam=(prefill='',retry=false)=>{
+  if(document.querySelector('#codingExamDialog')) return;
+  const dialog=document.createElement('div');
+  dialog.id='codingExamDialog'; dialog.className='pmini';
+  dialog.innerHTML=`<form class="pmini-p" role="dialog" aria-modal="true" aria-labelledby="codingExamTitle">
+    <h3 id="codingExamTitle">AI 코딩 시험</h3>
+    <p class="psub">메인이 먼저 풀고 통과하면 끝나요. 실패하면 Eco 한 명, 그래도 실패하면 나머지 팀원이 Full로 검토해요.</p>
+    <label class="pl" for="examProblem">문제</label>
+    <textarea id="examProblem" rows="5" maxlength="24000" required placeholder="문제와 입력·출력 조건을 붙여 넣어 주세요"></textarea>
+    <label class="pl" for="examLanguage">제출 언어</label>
+    <select id="examLanguage" class="nx-sel"><option value="python">Python 3</option><option value="javascript">JavaScript (Node.js)</option></select>
+    <p class="psub">채점 입력과 기대 출력은 AI에 보내지 않아요. 자동 채점에는 로컬 Docker가 필요해요.</p>
+    <button type="button" class="pbtn" data-exam-settings>Docker 설정 열기</button>
+    <div data-exam-cases></div>
+    <p class="psub" role="status" data-exam-status></p>
+    <div class="prow"><button type="button" class="pbtn" data-exam-add>사례 추가</button>
+      <button type="button" class="pbtn" data-exam-close>취소</button><button class="pbtn primary" type="submit">풀이 시작</button></div>
+  </form>`;
+  const form=dialog.querySelector('form'), problem=form.querySelector('#examProblem'), language=form.querySelector('#examLanguage');
+  const list=form.querySelector('[data-exam-cases]'), status=form.querySelector('[data-exam-status]');
+  const add=form.querySelector('[data-exam-add]'), returnFocus=document.activeElement;
+  const close=()=>{ dialog.remove(); if(returnFocus&&returnFocus.isConnected) returnFocus.focus(); };
+  problem.value=prefill||(composer&&composer.ta.value)||'';
+  status.textContent=retry?'재실행할 채점 사례를 입력해 주세요.':'필요한 로컬 이미지 · python:3.12-slim';
+  const refreshCases=()=>{
+    Array.from(list.children).forEach((row,i)=>{
+      row.querySelector('legend').textContent='사례 '+(i+1);
+      row.querySelector('button').disabled=list.children.length===1;
+    });
+    add.disabled=list.children.length>=8;
+  };
+  const addCase=()=>{
+    if(list.children.length>=8) return;
+    const row=document.createElement('fieldset');
+    row.innerHTML='<legend></legend><label>입력<textarea rows="2" maxlength="8192"></textarea></label>'
+      +'<label>기대 출력<textarea rows="2" maxlength="8192"></textarea></label>'
+      +'<button type="button" class="pbtn">사례 삭제</button>';
+    row.querySelector('button').onclick=()=>{ row.remove(); refreshCases(); };
+    list.appendChild(row); refreshCases();
+  };
+  form.querySelector('[data-exam-close]').onclick=close;
+  form.querySelector('[data-exam-settings]').onclick=()=>{
+    // Keep the problem and cases open while the user prepares Docker.
+    const settings=document.getElementById('setSheet');
+    if(settings){ settings.classList.add('show'); setPage('features'); }
+  };
+  language.onchange=()=>{status.textContent='필요한 로컬 이미지 · '+(language.value==='python'?'python:3.12-slim':'node:22-bookworm-slim');};
+  add.onclick=addCase;
+  dialog.addEventListener('click',e=>{ if(e.target===dialog) close(); });
+  dialog.addEventListener('keydown',e=>{ if(e.key==='Escape'){ e.preventDefault(); close(); } });
+  form.onsubmit=e=>{
+    e.preventDefault();
+    if(!problem.value.trim()){ status.textContent='시험 문제를 입력해 주세요.'; return; }
+    const cases=Array.from(list.children).map(row=>{
+      const [input,expected]=row.querySelectorAll('textarea');
+      return {input:input.value,expected:expected.value};
+    });
+    if(cases.every(c=>!c.input&&!c.expected)&&!confirm('입력과 기대 출력이 모두 비어 있어요. 빈 출력을 채점할까요?')) return;
+    if(window.NEO_submitCodingExam(problem.value.trim(),{language:language.value,cases})) close();
+  };
+  addCase(); document.body.appendChild(dialog); problem.focus();
+};
 function deco(){ const v=document.getElementById('view'); if(!v) return;
   if(conv&&conv.id==='leo'&&LEO&&!LEO.setup&&!v.querySelector('.leohd')){ const h=document.createElement('div'); h.className='leohd'; h.style.setProperty('--lc',LEO.color||'#8B5CF6');
     const ts=LEO.tasks||[]; h.innerHTML=`<div class="leoav">${esc(LEO.emoji||'🦁')}</div><div class="lm"><b>${esc(LEO.name||'LEO')}</b><span>항상 켜져 있는 개인 에이전트 · 할 일을 맡기면 정해진 시각에 처리하고 여기서 보고해요</span>
@@ -546,8 +609,9 @@ function deco(){ const v=document.getElementById('view'); if(!v) return;
     h.querySelector('button').onclick=leoEdit; (v.querySelector('.home')||v).prepend(h); }
   if(conv&&conv.id==='leo'&&LEO&&LEO.setup) leoHome(v);
   const st=(conv&&conv.study)||(!conv&&window.NEO_NEXT&&NEO_NEXT.study);
-  if(st&&!v.querySelector('.wsstudy')){ const p=document.createElement('div'); p.style.textAlign='center'; p.innerHTML='<span class="wsstudy">🎓 학습 모드 · 단계별로 이끌고 확인 문제·플래시카드를 줘요'+(conv?'':' <button>끄기</button>')+'</span>';
-    const b=p.querySelector('button'); if(b) b.onclick=()=>{ window.NEO_NEXT=null; render(); }; (v.querySelector('.home')||v).prepend(p); } }
+  if(st&&!v.querySelector('.wsstudy')){ const p=document.createElement('div'); p.style.textAlign='center'; p.innerHTML='<span class="wsstudy">🎓 학습 모드 <button type="button" data-coding-exam>AI 코딩 시험</button>'+(conv?'':' <button type="button" data-study-off>끄기</button>')+'</span>';
+    p.querySelector('[data-coding-exam]').onclick=()=>window.NEO_openCodingExam();
+    const b=p.querySelector('[data-study-off]'); if(b) b.onclick=()=>{ window.NEO_NEXT=null; render(); }; (v.querySelector('.home')||v).prepend(p); } }
 function leoHome(v){ const ts=LEO.tasks||[], empty=v.classList.contains('home');
   if(!v.querySelector('.leobar')){ const h=document.createElement('div'); h.className='leobar'+(empty?' big':''); h.style.setProperty('--lc',LEO.color||'#8B5CF6');
     h.innerHTML=`<div class="leoav">${esc(LEO.emoji||'🦁')}</div><div class="lm"><b>${esc(LEO.name||'LEO')}</b><span>${ts.length?'맡긴 할 일 '+ts.length+'개 · 정해진 시각에 처리하고 여기서 보고해요':'항상 켜져 있는 개인 에이전트 · 할 일을 맡기면 정해진 시각에 처리해요'}</span></div><button class="pbtn" title="LEO 설정">설정</button>`;

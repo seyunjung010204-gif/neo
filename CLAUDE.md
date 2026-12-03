@@ -21,3 +21,10 @@
 1. 로컬 Windows에서 `python -m unittest discover -s tests -p test_ai_setup.py -v`로 새 모의 테스트 21개가 통과했다. 기존 모의 테스트는 Windows PowerShell 5.1과 PowerShell 7에서 각각 27개가 통과했다. Mac 분기는 Windows에서 모의 검증했으며 실제 Mac 인증은 확인하지 않았다.
 2. GitHub에서는 Windows, Mac Apple Silicon, Mac Intel 모의 CI를 실행한다. 실제 공급업체 설치와 계정 로그인은 별도 요청 없이 실행하지 않는다.
 3. `VERSION`과 `whatsnew.json`에는 검토용으로 `1.0.49`를 반영했다. 배포 승인 시점에 버전 충돌을 확인하고, PR 검토 후 태그 빌드의 Windows·Mac 결과물과 `neo-update.zip` 및 SHA-256 파일을 확인한다. 초안 PR 자체로는 설치된 앱에 업데이트가 배포되지 않는다. [릴리스 워크플로](https://github.com/seyunjung010204-gif/neo/blob/main/.github/workflows/build.yml)
+
+## 2026-12-03 배포 및 후속 변경
+
+- 위 설치·로그인 흐름 및 Nexus 역할 변경은 PR #1을 거쳐 NEO v1.0.49에 포함되었다. 이 버전은 Windows 다운로드·체크섬·설치 종료 코드·설치된 CLI 확인, Mac·Windows 백그라운드 설치와 검증 후 공식 로그인 연결, 선택한 메인 AI와 팀원의 역할 분리 및 Gemini 팀원 연결을 포함한다. [v1.0.49 릴리스](https://github.com/seyunjung010204-gif/neo/releases/tag/v1.0.49)
+- 후속 `codex/nexus-coding-exam` 브랜치는 학습 → Nexus의 AI 코딩 시험 모드를 추가한다. 메인 AI의 풀이가 테스트를 전부 통과하면 종료한다. 실패할 때 Eco에서 팀원 한 명에게 검토를 요청하고, 그 뒤에도 통과하지 못하면 Full로 확대한다. 가짜 응답을 사용한 모의 테스트로 흐름을 확인했다. 실제 모델 응답 품질과 단독 사용 대비 속도는 측정하지 않았다.
+- 설정 → 기능에 Docker의 용도, 설치·실행 상태, 공식 Docker Desktop 설치 안내, 채점 이미지 준비 동작을 추가했다. 사용자가 준비한 로컬 이미지로 채점하며 채점 중 이미지를 내려받거나 컨테이너 네트워크를 켜지 않는다.
+- 로컬 모의 검증 명령은 `python -m unittest discover -s tests -v`다. AI 설치·연결 회귀 21개와 시험 라우팅·Docker 채점 모의 테스트 24개를 합해 45개가 통과했다. GitHub의 AI Setup 워크플로가 Windows, Mac Apple Silicon, Mac Intel에서 두 묶음을 각각 실행한다. 실제 공급업체 CLI 설치·로그인, Docker 설치 및 AI 호출은 이 작업의 검증 범위 밖이다. 새 모드는 초안 PR에서 검토하며 배포 승인은 별개다.
