@@ -875,6 +875,7 @@ import publish
 import account
 import osutil
 import providers
+import neo_gemini_helper
 import updater
 import devserver
 import appdb
@@ -1489,6 +1490,8 @@ class CloudRun:
         self.n = 0
         self.answered = False      # 사용자에게 최종 답을 냈는가
         self.why = {}              # AI별 실패 이유
+        self.team_members = None
+        self.gemini_api_helper = False
         self.partial = []          # 지금까지 나온 AI 결과 (인터넷이 끊기면 로컬이 이어받을 때 넘김)
 
     def emit(self, obj):
@@ -1525,7 +1528,16 @@ class CloudRun:
                 streamed.append(data)
                 self.emit({"message": {"role": "assistant", "content": data}})
         try:
-            out = cloud.run_agent(who, prompt, self.work, edit=edit, images=images, on_event=on, timeout=timeout, stop=stop)
+            api_role = role in ("의견", "자료 조사", "설계")
+            if who == "gemini" and self.gemini_api_helper and api_role:
+                # The API teammate gets the selected request and no files, shell, or local connectors.
+                out, model = neo_gemini_helper.answer(
+                    f"NEO Nexus 팀원 역할: {role}. 로컬 파일과 검색 도구는 사용할 수 없어요. "
+                    f"확인할 수 없는 사실은 명시해 주세요. 사용자 요청:\n{self.team_request}", stop, timeout,
+                )
+                on("step", f"Gemini API · {model}")
+            else:
+                out = cloud.run_agent(who, prompt, self.work, edit=edit, images=images, on_event=on, timeout=timeout, stop=stop)
             ok = True
         except Exception as e:
             out, ok = f"[오류] {e}", False
@@ -1551,7 +1563,8 @@ class CloudRun:
         if sub in providers.AI and sub not in prefer:
             prefer = prefer + [sub]          # 메인이 막히면 백업 AI가 먼저 이어받는다
         order = [w for w in prefer + [x for x in providers.ORDER if x not in prefer]
-                 if av.get(w) and w not in excl]
+                 if av.get(w) and w not in excl and (self.team_members is None or w in self.team_members)
+                 and (w != "gemini" or not self.gemini_api_helper or w == sub)]
         for i, who in enumerate(order):
             if self.stop.is_set() or getattr(self, "offline", False):
                 break
@@ -1574,7 +1587,7 @@ class CloudRun:
 
     def verify(self, ctx, text, writer, answer, checkers):
         """다른 AI들이 답의 사실 주장을 교차 검증하고, 문제가 있으면 쓴 AI가 고쳐 답을 바꾼다."""
-        checkers = [w for w in checkers if w != writer][:3]
+        checkers = [w for w in checkers if w != writer and not (w == "gemini" and self.gemini_api_helper)][:3]
         lim = DEPTHS[getattr(self, "depth", "thorough")]["fact"]
         if eco_on() or lim == 1:
             checkers = pick_helpers(checkers, "check", 1)
@@ -1728,17 +1741,6 @@ class CloudRun:
             self.emit({"route": {"skill": skill, "tools": True}})
         exam = skill == "smart-mobility-exam"
         av = cloud.available()
-        members = [m for m in providers.ORDER if av.get(m)] if self.target == "meeting" else [self.target]
-        team = self.d.get("team")
-        if self.target == "meeting" and isinstance(team, list) and team:     # 창에서 고른 Nexus 팀
-            members = [m for m in members if m in team] or members
-        if self.target == "meeting" and members:      # 메인(또는 지금 대신 맡은 백업) AI는 팀에서 빠져 있어도 참여한다
-            act = main_state()["active"]
-            if av.get(act) and act not in members:
-                members.append(act)
-        if not members:
-            return     # 모두 쉬는 중 → 로컬이 이어받는다
-
         if IMG_WORDS.search(text) and not images:
             task = "image"
         elif kind == "code" or CODE_HINT.search(text) and folder:
@@ -1752,6 +1754,29 @@ class CloudRun:
         else:
             task = "chat"
 
+        members = [self.target]
+        if self.target == "meeting":
+            team = self.d.get("team")
+            if not isinstance(team, list):
+                team = cloud.settings().get("main_team") or None
+            active = main_state()["active"]
+            override = d.get("lead") if isinstance(d.get("lead"), str) else None
+            members = neo_gemini_helper.meeting_members(providers.ORDER, av, team, active, override)
+            if not members:
+                return  # 선택한 AI가 모두 쉬는 중이면 로컬이 이어받는다.
+            self.team_members = set(members)
+        requested = d.get("lead")
+        lead = requested if requested in members and (task == "chat" or cloud.can_edit(requested)) else pick_lead(members, task)
+        if self.target == "meeting" and lead != "gemini":
+            chosen_team = set(w for w in team if isinstance(w, str)) if isinstance(team, list) else set(providers.chosen())
+            if "gemini" in chosen_team and "gemini" in providers.chosen():
+                self.gemini_api_helper = True  # never use the Google account as the API teammate
+                self.team_request = text
+                members = [w for w in members if w != "gemini"]
+                if neo_gemini_helper.configured():
+                    members.append("gemini")
+                else:
+                    self.emit({"badge": "Gemini 팀원 대기 · Google AI Studio API 키가 필요해요"})
         label = "Nexus 회의" if len(members) > 1 else cloud.NAMES[members[0]]
         self.emit({"badge": f"온라인 · {label}" + ("" if task == "chat" else " · " + {"code": "코드 작업", "doc": "문서 파일", "paper": "논문·보고서", "image": "이미지 생성", "task": "파일 작업"}[task])})
 
@@ -1764,7 +1789,7 @@ class CloudRun:
                 return
             if eco_on():
                 # Eco: 조사 1명 → 메인이 답 → 검증 1명 (모두가 같은 답을 따로 쓰지 않는다)
-                lead_c = pick_lead(members, "chat")
+                lead_c = lead
                 if swap_badge(lead_c):
                     self.emit({"badge": swap_badge(lead_c)})
                 rest = [m for m in members if m != lead_c]
@@ -1784,28 +1809,19 @@ class CloudRun:
                 if ok1 and strict:
                     self.verify(ctx, text, w1, out1, rest)
                 return
+            helpers = neo_gemini_helper.assistants(members, lead)
             names = lambda w: ", ".join(cloud.NAMES[m] for m in members if m != w)
             jobs = [((w, "의견", ASK_PROMPT.format(ctx=ctx, name=cloud.NAMES[w], others=names(w), strength=cloud.STRENGTH[w],
                                                   hist=hist, text=text, imgs=imgs)), {"timeout": 300, "images": images})
-                    for w in members]
+                    for w in helpers]
             res = self.parallel(jobs, grace=60, adaptive=not dp["patient"])
-            good = [(w, r[0]) for w, r in zip(members, res) if r[1]]
-            if not good:
-                if cloud.online(max_age=0):
-                    self.emit({"error": "세 AI 모두 응답하지 못했습니다 — 로그인 상태를 확인하세요"})
-                return
-            if len(good) == 1:
-                self.emit({"message": {"role": "assistant", "content": good[0][1]}})
-                self.answered = True
-                if strict:
-                    self.verify(ctx, text, good[0][0], good[0][1], [m for m in members if m != good[0][0]])
-                return
-            answers = "\n\n".join(f"[{cloud.NAMES[w]}의 답변]\n{a}" for w, a in good)
-            wl, final, ok = self.fallback([pick_lead(members, "chat")], "최종 정리", lambda w: SYNTH_PROMPT.format(ctx=ctx, hist=hist, text=text, answers=answers),
+            good = [(w, r[0]) for w, r in zip(helpers, res) if r[1]]
+            answers = "\n\n".join(f"[{cloud.NAMES[w]}의 답변]\n{a}" for w, a in good) or "팀원 답변 없음. 직접 답한다."
+            wl, final, ok = self.fallback([lead], "최종 정리", lambda w: SYNTH_PROMPT.format(ctx=ctx, hist=hist, text=text, answers=answers),
                                           stream=True, timeout=400)
             if ok and strict:
                 self.verify(ctx, text, wl, final, [m for m in members if m != wl])
-            if not ok and not getattr(self, "offline", False):      # 정리 담당이 모두 막히면 가장 긴 답을 그대로
+            if not ok and good and not getattr(self, "offline", False):
                 self.emit({"message": {"role": "assistant", "content": max(good, key=lambda x: len(x[1]))[1]}})
                 self.answered = True
             return
@@ -1813,11 +1829,9 @@ class CloudRun:
         # ---- 파일·코드·문서·이미지 작업 (Nexus 협업)
         #  코드:   설계 회의(전원 병렬) → 합의된 완료 조건 → 실행 담당 구현·테스트 → 전원 diff 교차 검토 → 수정 (최대 2회 반복)
         #  문서·논문: 분담 자료 조사(전원 병렬, 출처 포함) → 실행 담당 제작 → 전원 검토(파일·슬라이드 확인) → 수정 (최대 2회)
-        lead = self.d.get("lead") if self.d.get("lead") in members and (task == "chat" or cloud.can_edit(self.d.get("lead"))) \
-            else pick_lead(members, task)
         if not self.d.get("lead") and swap_badge(lead):
             self.emit({"badge": swap_badge(lead)})
-        others = [m for m in members if m != lead]
+        others = neo_gemini_helper.assistants(members, lead)
         if exam and task in ("code", "task"):
             others = []          # 시험 중 코드 단계는 속도 우선: 한 AI가 바로 실행
         self.emit({"badge": f"Nexus · 실행 담당 {cloud.NAMES[lead]}" + (" · 함께: " + ", ".join(cloud.NAMES[m] for m in others) if others else "")})
@@ -1860,9 +1874,9 @@ class CloudRun:
                 p += ("\n\n[이어받기] 앞의 실행 담당이 중간에 막혔다. 작업 폴더의 현재 상태에서 이어서 끝낸다.\n"
                       "지금까지 바뀐 파일: " + (", ".join(Path(f).name for f in ch) or "없음") + ("\n진행 기록:\n" + done if done else ""))
             return p
-        if dyn_on() and self.depth != "fast" and task in ("code", "task", "doc", "paper") and not exam and not self.stop.is_set():
-            # ---- 동적 워크플로우: 독립된 부분을 여러 에이전트가 동시에 → 실행 담당이 합치고 마무리
-            editors = [w for w in members if cloud.can_edit(w)] or [lead]
+        editors = [w for w in others if cloud.can_edit(w) and not (w == "gemini" and self.gemini_api_helper)]
+        if editors and dyn_on() and self.depth != "fast" and task in ("code", "task", "doc", "paper") and not exam and not self.stop.is_set():
+            # 메인이 분담을 정하고, 팀원의 작업을 검토·통합한다.
             sp, sok = self.agent(lead, "작업 나누기", SPLIT_PROMPT.format(ctx=ctx[:6000], work=self.work, n=4, hist=hist[-6000:], text=text), timeout=150)
             parts = []
             if sok:
@@ -1872,7 +1886,7 @@ class CloudRun:
                     parts = []
             if len(parts) >= 2 and not self.stop.is_set():
                 self.emit({"badge": f"동적 워크플로우 · 에이전트 {len(parts)}개가 동시에 작업해요"})
-                order = [lead] + [w for w in editors if w != lead]
+                order = editors
                 allp = "\n".join(f"{i+1}. {x.get('title','')}: {', '.join(x.get('files') or [])}" for i, x in enumerate(parts))
                 jobs = []
                 for i, x in enumerate(parts):
@@ -1891,9 +1905,12 @@ class CloudRun:
         if ok and lead_used != lead:
             lead = lead_used
             others = [m for m in members if m != lead]
+            if lead == "gemini":
+                self.gemini_api_helper = False
         rounds = dp["rounds"] if task in ("code", "doc", "paper", "task") else min(1, dp["rounds"])
         for rnd in range(1, rounds + 1):
-            if not (ok and others) or self.stop.is_set():
+            review_team = [w for w in others if not (w == "gemini" and self.gemini_api_helper)]
+            if not (ok and review_team) or self.stop.is_set():
                 break
             self.emit({"review": True})
             diff = change_summary(self.work, cp0, before, task)
@@ -1905,11 +1922,14 @@ class CloudRun:
                 mk = lambda w: REVIEW_PROMPT.format(ctx=ctx, work=self.work, name=cloud.NAMES[w], lead=cloud.NAMES[lead],
                                                     text=text, report=report[:4000])
             if eco:                # 차수마다 다른 AI 한 명이 검토 (설계한 AI와 겹치지 않게 먼저)
-                order = pick_helpers(others, "check", len(others))
+                order = pick_helpers(review_team, "check", len(review_team))
                 reviewers = [order[(rnd - 1) % len(order)]]
             else:
-                reviewers = others
+                reviewers = review_team
             res = self.parallel([((w, f"검토 {rnd}차", mk(w)), {"timeout": 420}) for w in reviewers], grace=120)
+            if not any(r[1] for r in res):
+                self.emit({"badge": "Nexus · 검토 응답을 확인하지 못했어요"})
+                break
             issues = [f"[{cloud.NAMES[w]}]\n{r[0]}" for w, r in zip(reviewers, res) if r[1] and not r[0].lstrip("`* ").upper().startswith("OK")]
             if not issues:
                 self.emit({"badge": f"Nexus · {rnd}차 검토 통과 — " + ("검토 AI가 OK" if eco else "모든 AI가 OK")})
@@ -2001,7 +2021,8 @@ class H(BaseHTTPRequestHandler):
             return self.send_json({
                 "ais": providers.chosen(), "configured": isinstance(st.get("ais"), list),
                 "catalog": [dict(id=w, **providers.AI[w]) for w in providers.ORDER],
-                "status": stats,
+                "status": stats, "setup": providers.AI_SETUP.states(),
+                "gemini_team_key": neo_gemini_helper.configured(),
                 "models": {w: [{"id": m, "name": n, "levels": lv} for m, n, lv in providers.models_for(w)] for w in providers.ORDER},
                 "current": {w: {"model": cloud.model_of(w), "effort": (st.get("effort") or {}).get(w, "auto")} for w in providers.ORDER},
                 "lead": st.get("lead") or {}, "main_state": main_state(), "lead_auto": {t: pick_lead([w for w in providers.ORDER if cloud.available().get(w)] or ["claude"], t)
@@ -2200,6 +2221,7 @@ class H(BaseHTTPRequestHandler):
             return self.send_json(st)
         if p == "/api/net":
             return self.send_json({"online": cloud.online(), "agents": cloud.available(), "chosen": providers.chosen(),
+                                  "gemini_team_key": neo_gemini_helper.configured(),
                                    "cool": {w: t for w, t in list(cloud.COOL.items()) if t > time.time()}})
         if p == "/api/status":
             try:
@@ -2717,6 +2739,20 @@ class H(BaseHTTPRequestHandler):
                 return self.send_json({"ok": True, "ais": ais})
             if act in ("login", "install") and who in providers.AI:
                 return self.send_json(getattr(providers, act)(who))
+            if act == "team-test" and who in ("claude", "codex", "gemini"):
+                if who not in providers.chosen():
+                    return self.send_json({"error": "먼저 이 AI를 팀에 추가해 주세요."})
+                try:
+                    if who != "gemini":
+                        return self.send_json(providers.AI_SETUP.account_probe(who, neo_gemini_helper.PROBE_PROMPT))
+                    reply, model = neo_gemini_helper.answer(neo_gemini_helper.PROBE_PROMPT)
+                    if reply.strip(" .!\"'") != "연결 확인":
+                        return self.send_json({"error": "시험 응답이 예상한 문장과 달라요."})
+                    return self.send_json({"ok": True, "reply": "연결 확인", "model": model})
+                except RuntimeError as error:
+                    return self.send_json({"error": str(error)})
+                except (OSError, subprocess.TimeoutExpired):
+                    return self.send_json({"error": "도구 실행에 실패했거나 시험 시간이 초과됐어요."})
             if act == "liner-login":
                 return self.send_json(providers.liner_login(b.get("who")))
             if act == "liner":
