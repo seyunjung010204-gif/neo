@@ -1,0 +1,34 @@
+name: Windows AI installer tests
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - win_install.ps1
+      - tests/win_install.Tests.ps1
+      - .github/workflows/windows-ai-installer.yml
+  push:
+    branches: [main]
+    paths:
+      - win_install.ps1
+      - tests/win_install.Tests.ps1
+      - .github/workflows/windows-ai-installer.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  mock-installer:
+    runs-on: windows-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Test on Windows PowerShell 5.1
+        shell: powershell
+        run: ./tests/win_install.Tests.ps1
+      - name: Test on PowerShell 7
+        shell: pwsh
+        run: ./tests/win_install.Tests.ps1
