@@ -1,0 +1,38 @@
+name: AI setup and Nexus mocks
+
+on:
+  pull_request:
+    paths:
+      - neo_ai_setup.py
+      - neo_gemini_helper.py
+      - providers.py
+      - server.py
+      - cloud.py
+      - onboard.js
+      - index.html
+      - tests/test_ai_setup.py
+      - .github/workflows/ai-setup.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  mock-setup:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-15, macos-15-intel]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Check Python syntax and run offline mocks
+        run: |
+          python -m py_compile neo_ai_setup.py neo_gemini_helper.py providers.py server.py cloud.py
+          python -m unittest discover -s tests -p test_ai_setup.py -v

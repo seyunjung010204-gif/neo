@@ -1555,7 +1555,8 @@ async function addPreset(team,models,effort){ const name=(prompt('프리셋 이�
 async function applyPresetMain(pr){ const mods=Object.assign({},CSET.models||{},pr.models||{}), ef=Object.assign({},CSET.effort||{},pr.effort||{});
   await api('/api/settings',{method:'POST',body:JSON.stringify({models:mods,effort:ef,main_team:pr.team||[]})}); await refreshCSet(); toast(`‘${pr.name}’ 팀으로 바꿨어요`); }
 const AI_ALL=['claude','codex','gemini','liner'];
-const mainTeam=()=>{ const all=['claude','codex','gemini','liner'].filter(k=>NET.agents&&NET.agents[k]); const t=(CSET&&CSET.main_team)||[]; const f=all.filter(k=>t.includes(k)); return f.length?f:all; };
+const nexusAvailable=k=>!!(NET.agents&&NET.agents[k]) || k==='gemini'&&!!NET.gemini_team_key&&(NET.chosen||[]).includes(k);
+const mainTeam=()=>{ const t=(CSET&&CSET.main_team)||[]; return t.length?[...t]:['claude','codex','gemini','liner'].filter(nexusAvailable); };
 
 /* ---------------- 사용량 ---------------- */
 async function openUsage(){ $('#setSheet').classList.remove('show'); const j=await (await api('/api/usage')).json();
@@ -1668,7 +1669,7 @@ document.addEventListener('keydown',e=>{ if(e.key==='Escape'){ const k=PORDER.fi
 function paneDefaults(k){ const P=PANES[k]; if(P.model) return;
   P.model=hasModel(model)?model:(CLOUD.find(e=>hasModel(e.key))||{}).key||(MODELS[0]||{}).name;
   P.models=Object.assign({},(CSET&&CSET.current)||{}); P.effort=Object.assign({},(CSET&&CSET.effort_current)||{});
-  P.team=['claude','codex','gemini','liner'].filter(w=>NET.agents&&NET.agents[w]); }
+  P.team=['claude','codex','gemini','liner'].filter(nexusAvailable); }
 function drawPaneAI(k){ const P=PANES[k]; paneDefaults(k); const box=paneEl(k).querySelector('.dp-ai');
   if(CSET&&CSET.current) Object.keys(CSET.current).forEach(w=>{ if(!P.models[w]) P.models[w]=CSET.current[w]; if(!P.effort[w]) P.effort[w]=(CSET.effort_current||{})[w]||'auto'; });
   const opts=CLOUD.filter(e=>hasModel(e.key)).map(e=>[e.key,e.label]).concat(MODELS.map(m=>[m.name,'Local · '+m.name.split(':')[0]]));
@@ -1677,7 +1678,7 @@ function drawPaneAI(k){ const P=PANES[k]; paneDefaults(k); const box=paneEl(k).q
   const mdl=w=>sel('pm-m',((CSET&&CSET.choices&&CSET.choices[w])||[]).map(x=>[x[0],x[1].replace(/\s*\(.*\)\s*$/,'')]),P.models[w],AIW[w].n+' 모델');
   const eff=w=>{ const l=((CSET&&CSET.effort_choices||{})[w]||{})[P.models[w]]||[]; return l.length?sel('pm-e',l,P.effort[w]||'auto',AIW[w].n+' 사고 수준'):''; };
   let h=sel('pm-ai',opts,P.model,'이 창에서 쓸 AI');
-  if(P.model==='cloud:meeting'){ const who=['claude','codex','gemini','liner'].filter(w=>NET.agents&&NET.agents[w]);
+  if(P.model==='cloud:meeting'){ const who=['claude','codex','gemini','liner'].filter(nexusAvailable);
     if(presets().length) h+='<select class="pm-pre" title="팀 프리셋 적용"><option value="">프리셋…</option>'+presets().map((p,i)=>`<option value="${i}">${esc(p.name)}</option>`).join('')+'</select>';
     h+='<button class="dp-b2 pm-psave" title="이 창의 팀을 프리셋으로 저장">+저장</button>';
     h+='<div class="dp-team">'+who.map(w=>`<span class="dp-mem${P.team.includes(w)?'':' off'}" data-w="${w}"><i style="background:${AIW[w].c}" title="눌러서 팀에 넣기·빼기">${AIW[w].i}</i>${mdl(w)}${eff(w)}</span>`).join('')+'</div>'; }
@@ -1754,7 +1755,7 @@ async function init(){
   if(folder){ try{ const r=await (await api('/api/isdir?p='+encodeURIComponent(folder))).json(); if(!r.ok){ folder=''; store.set('folder',''); } }catch(e){} }
   setMode(''); setKind(kind,true); render(); NEO_LOAD('ui'); loadConvs(); status(); setInterval(status,15000); setInterval(netCheck,5000);
 }
-async function netCheck(){ try{ const n=await (await api('/api/net')).json(); const was=NET.online, wasA=JSON.stringify([NET.agents,NET.cool]); NET=n; if(wasA!==JSON.stringify([n.agents,n.cool])) drawMeta();
+async function netCheck(){ try{ const n=await (await api('/api/net')).json(); const was=NET.online, wasA=JSON.stringify([NET.agents,NET.cool,NET.gemini_team_key]); NET=n; if(wasA!==JSON.stringify([n.agents,n.cool,n.gemini_team_key])) drawMeta();
     if(was!==n.online || !$('#seg').querySelector('.cl')===n.online){ buildSeg(); if(!busy&&(!conv||!conv.messages.length)) render();
       if(!n.online && isCloud(model)){ autoLocal=true; setModel(defaultModel(),true); toast('인터넷이 끊겨 로컬 AI로 이어서 해요'); }
       else if(n.online && !isCloud(model) && (autoLocal || !conv || !conv.messages.length)){ autoLocal=false; setModel(defaultModel(),true); if(conv&&conv.messages.length) toast('인터넷이 다시 연결돼 온라인 AI로 이어서 해요'); }
@@ -2033,7 +2034,7 @@ async function saveLeads(v){ const p=leadProj();
 const coolAt=k=>{ const t=(NET.cool||{})[k]; return t&&t*1000>Date.now()?new Date(t*1000).toLocaleString('ko-KR',{...(t*1000-Date.now()>432e5?{month:'long',day:'numeric'}:{}),hour:'2-digit',minute:'2-digit'}):''; };
 function openNexusMenu(btn){
   // 팀에서 뺀 AI·한도로 쉬는 AI도 목록에는 남긴다 (다시 넣을 수 있게)
-  const all=()=>AI_ALL.filter(k=>(NET.agents||{})[k]||(NET.chosen||[]).includes(k)&&(NET.cool||{})[k]);
+  const all=()=>AI_ALL.filter(k=>nexusAvailable(k)||(NET.chosen||[]).includes(k)&&(NET.cool||{})[k]);
   const saved=()=>{ const t=((CSET&&CSET.main_team)||[]).filter(k=>AI_ALL.includes(k)); return t.length?t:AI_ALL; };
   let who=all(); let m=$('#metaMenu'); if(m){ const same=m.dataset.k==='nexus'; m.remove(); if(same) return; }
   m=document.createElement('div'); m.id='metaMenu'; m.className='localmenu metamenu nxmenu'; m.dataset.k='nexus';

@@ -3,10 +3,11 @@
 친구마다 자기 계정으로 로그인한다. NEO는 계정 비밀번호나 토큰을 보거나 저장하지 않고,
 각 회사의 공식 도구가 띄우는 로그인 창(브라우저)을 열어 줄 뿐이다.
 """
-import base64, json, os, re, shlex, subprocess, sys, threading, time, urllib.error, urllib.request
+import json, os, re, shlex, subprocess, sys, threading, time, urllib.error, urllib.request
 from pathlib import Path
 
 import osutil
+from neo_ai_setup import AiSetup
 
 HOME = Path.home()
 APP = Path(__file__).resolve().parent
@@ -26,7 +27,7 @@ AI = {
 ORDER = ["claude", "codex", "gemini", "liner"]
 
 PLAN_LABEL = {"free": "무료", "pro": "Pro", "max": "Max", "plus": "Plus", "team": "Team", "business": "Business",
-              "enterprise": "Enterprise", "edu": "Edu", "go": "Go", "api": "API 키", "google": "Google 계정", "": "확인 중"}
+              "enterprise": "Enterprise", "edu": "Edu", "go": "Go", "api": "API 키", "google": "Google 계정", "chatgpt": "ChatGPT 계정", "": "확인 중"}
 
 # Claude Code 요금제별로 쓸 수 있는 모델 (무료 요금제는 Claude Code를 쓸 수 없다)
 CLAUDE_MODELS = [("claude-opus-5-5", "Opus 5.5 (가장 강함)"), ("claude-sonnet-5-5", "Sonnet 5.5 (빠름)"),
@@ -114,7 +115,10 @@ def gemini_is_agy():
 
 def _run(cmd, timeout=15):
     try:
-        r = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, env=osutil.env_path(),
+        env = osutil.env_path()
+        for name in ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "OPENAI_API_KEY", "CODEX_API_KEY", "GEMINI_API_KEY"):
+            env.pop(name, None)
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, env=env,
                            creationflags=0x08000000 if WIN else 0)   # 윈도우: 콘솔 창 안 띄움
         return r.returncode, (r.stdout or "") + (r.stderr or "")
     except Exception as e:
@@ -155,7 +159,10 @@ def _status(who, fresh=False):
     else:
         b = bin_of(who)
         s["installed"] = bool(b)
-        if b and installing(who):
+        if AI_SETUP.states().get(who, {}).get("phase") == "installing":
+            s.update(installed=False, note="설치하는 중이에요")
+            b = None
+        elif b and installing(who):
             try:
                 fresh_file = time.time() - os.path.getmtime(b) < 45
             except OSError:
@@ -174,18 +181,10 @@ def _status(who, fresh=False):
             if s["logged_in"] and s["plan"] == "free":
                 s["note"] = "Claude 무료 요금제는 Claude Code를 쓸 수 없어요. Pro 이상으로 구독하거나 다른 AI를 써 주세요."
         elif b and who == "codex":
-            try:
-                a = json.loads((Path(os.environ.get("CODEX_HOME") or HOME / ".codex") / "auth.json").read_text(encoding="utf-8", errors="replace"))
-                tok = (a.get("tokens") or {}).get("id_token", "")
-                if tok:
-                    p = json.loads(base64.urlsafe_b64decode(tok.split(".")[1] + "=="))
-                    s["plan"] = ((p.get("https://api.openai.com/auth") or {}).get("chatgpt_plan_type") or "").lower()
-                    s["logged_in"] = True
-                elif a.get("OPENAI_API_KEY"):
-                    s.update(logged_in=True, plan="api")
-            except Exception:
-                rc, out = _run([b, "login", "status"], timeout=20)
-                s["logged_in"] = rc == 0 and "logged in" in out.lower() and "not logged in" not in out.lower()
+            rc, result = _run([*launch(b), "login", "status"], timeout=20)
+            auth = result.lower()
+            if rc == 0 and "logged in" in auth and "not logged in" not in auth:
+                s.update(logged_in=True, plan="chatgpt" if "chatgpt" in auth else "api" if "api key" in auth else "")
         elif b and who == "gemini" and gemini_is_agy():
             # Antigravity CLI는 로그인 정보를 자체 보관한다 → 모델 목록을 받아 보면 로그인 여부를 안다
             # (로그인 안 돼 있으면 'Please sign in…'만 출력하고 끝나며, 브라우저를 열지 않는다)
@@ -195,22 +194,11 @@ def _status(who, fresh=False):
                 s["logged_in"] = False
             elif rc == 0 and re.search(r"^gemini-", out, re.M):
                 s["logged_in"] = True
-            else:                                   # 오프라인 등으로 확인 못 하면 예전 방식(파일)으로 짐작
-                g = HOME / ".gemini"
-                s["logged_in"] = any((g / f).exists() for f in ("oauth_creds.json", "google_accounts.json"))
-                s["note"] = "Gemini 로그인 상태를 확인하지 못했어요 (인터넷 연결 확인)"
+            else:
+                s["note"] = "Antigravity 로그인 상태를 확인하지 못했어요. 인터넷 연결을 확인해 주세요."
             s["plan"] = "google" if s["logged_in"] else ""
-        elif b and who == "gemini":
-            g = HOME / ".gemini"
-            s["logged_in"] = any((g / f).exists() for f in ("oauth_creds.json", "google_accounts.json", "mcp-oauth-tokens.json"))
-            if not s["logged_in"]:      # 새 Gemini CLI 는 로그인 정보를 OS 암호 저장소에 두기도 한다 → 설정의 로그인 방식으로 판단
-                try:
-                    gs = json.loads((g / "settings.json").read_text(encoding="utf-8"))
-                    t = gs.get("selectedAuthType") or ((gs.get("security") or {}).get("auth") or {}).get("selectedType") or ""
-                    s["logged_in"] = bool(t)
-                except Exception:
-                    pass
-            s["plan"] = "google" if s["logged_in"] else ""
+    if who in ("claude", "codex") and s["plan"] == "api":
+        s.update(logged_in=False, note="이 팀 연결은 공식 계정 로그인이 필요해요.")
     s["plan_label"] = PLAN_LABEL.get(s["plan"], s["plan"].title())
     s["ready"] = s["installed"] and s["logged_in"] and not (who == "claude" and s["plan"] == "free")
     _ST[who] = (time.time(), s)
@@ -246,6 +234,8 @@ _GEMS = {"t": 0, "v": None}
 
 
 def _agy_models():
+    if installing("gemini"):
+        return {}
     if _GEMS["v"] is not None and time.time() - _GEMS["t"] < 3600:
         return _GEMS["v"]
     fam = {}
@@ -268,7 +258,7 @@ FAMILY_NAME = {"opus": ("Opus", "가장 강함"), "sonnet": ("Sonnet", "빠름")
 def _claude_models():
     """Claude CLI(자동 업데이트됨)가 알고 있는 모델 중 계열(Opus·Sonnet·Fable·Haiku)별 최신을 고른다.
     새 모델이 나오면 CLI가 업데이트되는 순간 목록에 바로 나타난다."""
-    b = bin_of("claude")
+    b = None if installing("claude") else bin_of("claude")
     real = os.path.realpath(b) if b else ""
     if _CLM["v"] is not None and _CLM["key"] == real:
         return _CLM["v"]
@@ -389,19 +379,10 @@ NOT_ALLOWED = re.compile(r"model.{0,40}(not (available|supported|found|allowed)|
 
 
 # ------------------------------------------------------------------ 설치 · 로그인 (터미널 창을 띄워 사용자가 직접)
-INSTALL = {
-    "claude": {"mac": "curl -fsSL https://claude.ai/install.sh | bash",
-               # 윈도우의 Claude Code 는 Git(Git Bash)이 있어야 돌아간다 → 없으면 먼저 설치
-               "win": "if (-not (Get-Command git -ErrorAction SilentlyContinue)) { Write-Host 'Claude 에 필요한 Git 을 먼저 설치할게요...'; "
-                      "winget install -e --id Git.Git --silent --disable-interactivity --accept-source-agreements --accept-package-agreements; $env:Path += ';C:\\Program Files\\Git\\cmd' }; "
-                      "Write-Host 'Claude 설치 파일을 받는 중이에요 (1~3분). 화면이 멈춘 것처럼 보여도 기다려 주세요...'; "
-                      "irm https://claude.ai/install.ps1 | iex; Write-Host ''; Write-Host '끝났어요. 이 창을 닫고 NEO에서 [내 계정으로 로그인]을 눌러 주세요.'"},
-    "codex": {"mac": "brew install --cask codex || echo 'Homebrew가 없으면 https://developers.openai.com/codex 에서 설치해 주세요'",
-              # 윈도우: 공식 스크립트는 기본 PowerShell 5.1 에서 'OSArchitecture' 오류 → npm.cmd 로 설치 (ps1 실행 정책도 피함)
-              "win": "$npm = (Get-Command npm.cmd -ErrorAction SilentlyContinue).Source; if (-not $npm -and (Test-Path \"$env:ProgramFiles\\nodejs\\npm.cmd\")) { $npm = \"$env:ProgramFiles\\nodejs\\npm.cmd\" }; if ($npm) { & $npm install -g @openai/codex; Write-Host ''; Write-Host '끝났어요. 이 창을 닫고 NEO에서 [내 계정으로 로그인]을 눌러 주세요.' } else { Write-Host 'Node.js 를 먼저 설치할게요. 끝나면 이 창을 닫고 NEO에서 다시 [설치하기]를 눌러 주세요.'; winget install -e --id OpenJS.NodeJS.LTS --silent --disable-interactivity --accept-source-agreements --accept-package-agreements }"},
-    "gemini": {"mac": "brew install --cask antigravity-cli || curl -fsSL https://antigravity.google/cli/install.sh | bash",
-               "win": "Write-Host 'Google Antigravity CLI(Gemini) 를 설치할게요...'; irm https://antigravity.google/cli/install.ps1 | iex; "
-                      "Write-Host ''; Write-Host '끝났어요. 이 창을 닫고 NEO에서 [내 계정으로 로그인]을 눌러 주세요.'"},
+LEGACY_INSTALL = {
+    "claude": "curl -fsSL https://claude.ai/install.sh | bash",
+    "codex": "brew install --cask codex || echo 'Homebrew가 없으면 https://developers.openai.com/codex 에서 설치해 주세요'",
+    "gemini": "curl -fsSL https://antigravity.google/cli/install.sh | bash",
 }
 
 
@@ -430,11 +411,11 @@ def liner_login_status(fresh=False):
     if not fresh and time.time() - _LL["t"] < 300:
         return _LL["v"]
     v = {"claude": False, "codex": False}
-    cb = bin_of("claude")
+    cb = None if installing("claude") else bin_of("claude")
     if cb:
         rc, out = _run([cb, "mcp", "get", "liner"], timeout=40)
         v["claude"] = rc == 0 and LINER_MCP in out and "connected" in out.lower() and "needs auth" not in out.lower()
-    xb = bin_of("codex")
+    xb = None if installing("codex") else bin_of("codex")
     if xb:
         rc, out = _run([xb, "mcp", "list"], timeout=40)
         for line in out.splitlines():
@@ -482,24 +463,31 @@ def open_terminal(command, title="NEO"):
         subprocess.Popen(["x-terminal-emulator", "-e", "bash", "-lc", command + "; exec bash"])
 
 
-# 윈도우 기본 PowerShell 5.1 은 내려받을 때 진행 막대를 그리느라 수십 배 느려진다 → 끄고, 오래된 TLS 기본값도 1.2로
-WIN_FAST = "$ProgressPreference = 'SilentlyContinue'; [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12; "
-INSTALLING = {}   # 설치 창을 띄운 시각 — 설치 중에는 그 AI 프로그램을 실행해 보지 않는다 (윈도우에서 파일이 잠겨 설치가 느려지거나 실패)
+INSTALLING = {}
 
 
 def installing(who):
-    return time.time() - INSTALLING.get(who, 0) < 900
+    return (AI_SETUP.states().get(who, {}).get("phase") == "installing"
+            or time.time() - INSTALLING.get(who, 0) < 900)
+
+
+def invalidate_ai_status(who):
+    _ST.pop(who, None)
+    _GEMS["v"] = None
+
+
+AI_SETUP = AiSetup(
+    "windows" if WIN else "mac" if osutil.MAC else "linux",
+    APP, osutil.env_path, osutil.which, bin_of, launch, osutil.no_window, invalidate_ai_status,
+)
 
 
 def install(who):
-    cmd = INSTALL.get(who, {}).get("win" if WIN else "mac")
+    cmd = LEGACY_INSTALL.get(who)
     if not cmd:
         return {"error": "설치가 필요 없는 AI예요"}
-    if WIN:
-        ps1 = Path(__file__).resolve().parent / "win_install.ps1"
-        if who in ("claude", "gemini") and ps1.exists():   # 진행률을 보여 주며 빠르게 받는 NEO 설치 (실패하면 안에서 공식 스크립트로)
-            cmd = f'& "{ps1}" {who}'
-        cmd = WIN_FAST + cmd
+    if WIN or osutil.MAC:
+        return AI_SETUP.start(who, install=True)
     INSTALLING[who] = time.time()
     open_terminal(cmd, f"{AI[who]['name']} 설치")
     _ST.pop(who, None)
@@ -507,6 +495,8 @@ def install(who):
 
 
 def login(who):
+    if (WIN or osutil.MAC) and who in LEGACY_INSTALL:
+        return AI_SETUP.start(who, install=False)
     cmd = login_cmd(who)
     if not cmd:
         return {"error": f"{AI[who]['name']} 도구가 아직 설치되지 않았어요"}

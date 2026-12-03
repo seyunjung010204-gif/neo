@@ -169,30 +169,70 @@ async function wizard(step, st, opts){
     return;
   }
   if(step===2){
+    const background=st.os==='mac'||st.os==='windows', jobs=st.setup||{};
+    const busy=j=>['installing','signing_in'].includes(j.phase);
     const rows=[...W.sel].map(id=>{ const a=st.catalog.find(x=>x.id===id); const s=st.status[id]||{};
       const models=(st.models[id]||[]).map(m=>m.name).slice(0,4).join(' · ');
       let act='';
+      const job=jobs[id]||{};
+      const showJob=(busy(job)||!s.ready)&&job.message;
+      const checkedGemini=id==='gemini'&&background;
       if(a.kind==='api') act=`<div class="g-lact"><div class="g-lnr">${['claude','codex'].filter(w=>(st.status[w]||{}).installed).map(w=>`<button class="g-btn sm ${(s.login||{})[w]?'':'pri'}" data-llogin="${w}">${(s.login||{})[w]?'✓ ':''}${w==='claude'?'Claude':'GPT'}로 라이너 로그인</button>`).join('')}</div><div class="g-key"><input type="password" placeholder="${s.logged_in?'저장됨 (바꾸려면 입력)':'platform.liner.com 에서 만든 API 키'}" data-key="${id}" autocomplete="off"><button class="g-btn sm" data-save="${id}">저장</button></div><small>API 키는 선택 · 넣으면 Liner가 따로 답변도 해요</small></div>`;
-      else if(!s.installed) act=`<button class="g-btn sm" data-install="${id}">설치하기</button>`;
+      else if(busy(job)) act=`<button class="g-btn sm" disabled aria-busy="true">진행 중</button>`;
+      else if(job.phase==='install_failed'||!s.installed) act=`<button class="g-btn sm" data-install="${id}">${background?'설치 후 로그인':'설치하기'}</button>`;
       else if(!s.logged_in) act=`<button class="g-btn sm pri" data-login="${id}">내 계정으로 로그인</button>`;
       else act=`<button class="g-btn sm" data-login="${id}">다른 계정으로</button>`;
       return `<div class="g-conn"><i style="background:${COLORS[id]}">${ICON[id]}</i><div class="g-cm"><b>${esc(a.name)}</b>
         <span class="${s.ready||s.login_any?'ok':''}">${a.kind==='api'?(s.login_any?'라이너 계정 로그인됨 · Claude·GPT가 라이너 논문 검색을 써요'+(s.ready?' · API 키도 있음':''):s.ready?'API 키로 연결됨':'라이너 계정으로 로그인하거나 API 키를 넣어 주세요'):s.ready?'연결됨 · '+esc(s.plan_label)+(s.plan==='google'?'':' 요금제'):s.installed?'아직 연결 안 됨':'설치 필요'}</span>
-        ${s.note?`<p class="warn">${esc(s.note)}</p>`:''}${s.ready&&models?`<p>쓸 수 있는 모델: ${esc(models)}</p>`:''}</div>${act}</div>`; }).join('');
+        ${showJob?`<p aria-live="polite">${esc(job.message)}</p>`:s.note?`<p class="warn">${esc(s.note)}</p>`:''}
+        ${showJob&&job.help&&['login_needed','login_failed','install_failed','checking_login'].includes(job.phase)?`<a href="${esc(job.help)}" target="_blank" rel="noopener noreferrer">공식 안내</a>`:''}
+        ${checkedGemini?`<p>Gemini를 팀원으로 쓸 때는 Google AI Studio 키를 사용해요. ${st.gemini_team_key?'키 설정을 찾았어요.':'NEO 실행 환경에 GEMINI_API_KEY를 설정해 주세요.'}</p>`:''}
+        ${(checkedGemini&&st.gemini_team_key||['claude','codex'].includes(id)&&s.ready)?`<button class="g-btn sm" data-ai-test="${id}">한 문장 연결 시험</button> <span data-test-result="${id}" aria-live="polite"></span>`:''}
+        ${s.ready&&models?`<p>쓸 수 있는 모델: ${esc(models)}</p>`:''}</div>${act}</div>`; }).join('');
     c=card(`${dots}<h2>각 AI에 본인 계정으로 로그인해 주세요</h2>
       <p class="g-sub">버튼을 누르면 각 회사의 공식 로그인 창이 열려요. NEO는 비밀번호를 보거나 저장하지 않아요. 로그인을 마치면 이 화면이 저절로 바뀌어요.</p>
       <div class="g-conns">${rows||'<p class="g-sub">고른 온라인 AI가 없어요.</p>'}</div>
       <p class="g-hint">무료 요금제도 쓸 수 있어요 — 그 요금제에서 허용하는 모델과 사고 수준만 보여 드려요. (Claude는 무료 요금제에서 Claude Code를 쓸 수 없어서 Pro 이상이 필요해요)</p>
       ${nav(true,true, [...W.sel].every(id=>(st.status[id]||{}).ready||(st.status[id]||{}).login_any)?'다음':'나중에 하고 다음')}`);
-    c.querySelectorAll('[data-login]').forEach(b=>b.onclick=async()=>{ const r=await P('/api/ai/login',{who:b.dataset.login}); if(r.error) toast2(r.error); else toast2('터미널 창에서 로그인을 진행해 주세요'); poll(); });
-    c.querySelectorAll('[data-install]').forEach(b=>b.onclick=async()=>{ const r=await P('/api/ai/install',{who:b.dataset.install}); toast2(r.error||'터미널 창에서 설치가 진행돼요. 끝나면 로그인 버튼이 나타나요'); poll(); });
+    const connect=async(b,action,who)=>{
+      b.disabled=true;
+      try{
+        const r=await P('/api/ai/'+action,{who});
+        if(r.error){ toast2(r.error); b.disabled=false; return; }
+        if(r.setup){ wizard(2,{...st,setup:{...jobs,[who]:r.setup}},opts); return; }
+        toast2('터미널 창에서 안내를 따라 주세요');
+        poll();
+      }catch(e){ b.disabled=false; toast2('요청을 완료하지 못했어요. 다시 시도해 주세요'); }
+    };
+    c.querySelectorAll('[data-login]').forEach(b=>b.onclick=()=>connect(b,'login',b.dataset.login));
+    c.querySelectorAll('[data-install]').forEach(b=>b.onclick=()=>connect(b,'install',b.dataset.install));
+    c.querySelectorAll('[data-ai-test]').forEach(probe=>probe.onclick=async()=>{
+      const who=probe.dataset.aiTest, result=c.querySelector(`[data-test-result="${who}"]`);
+      probe.disabled=true; result.textContent='한 문장으로 응답을 확인하는 중이에요…';
+      try{
+        const r=await P('/api/ai/team-test',{who});
+        result.textContent=r.ok?(r.model?'응답 확인 · '+r.model:'응답 확인'):r.error;
+      }catch(e){ result.textContent='시험 응답을 확인하지 못했어요.'; }
+      finally{ probe.disabled=false; }
+    });
     c.querySelectorAll('[data-llogin]').forEach(b=>b.onclick=async()=>{ const r=await P('/api/ai/liner-login',{who:b.dataset.llogin}); if(r.error) toast2(r.error); else toast2('터미널 안내대로 진행하면 브라우저에서 라이너 로그인 창이 열려요'); poll(); });
     c.querySelectorAll('[data-save]').forEach(b=>b.onclick=async()=>{ const inp=c.querySelector(`[data-key=${b.dataset.save}]`); await P('/api/ai/liner',{key:inp.value}); toast2('Liner API 키를 저장했어요'); wizard(2,await J('/api/ai/status?fresh=1'),opts); });
-    c.querySelector('[data-nav=back]').onclick=()=>wizard(1,null,opts);
+    c.querySelector('[data-nav=back]').onclick=()=>{ stopPoll(); wizard(1,null,opts); };
     c.querySelector('[data-nav=next]').onclick=()=>{ stopPoll(); wizard(3,null,opts); };
-    function poll(){ stopPoll(); let n=0; window.__wp=setInterval(async()=>{ n++; if(!gate||n>150){ stopPoll(); return; }
-      const s2=await J('/api/ai/status?fresh=1').catch(()=>null);
-      if(s2 && JSON.stringify(s2.status)!==JSON.stringify(st.status)){ stopPoll(); wizard(2,s2,opts); } },4000); }
+    if([...W.sel].some(id=>!(st.status[id]||{}).ready&&['installing','signing_in','login_needed','checking_login'].includes((jobs[id]||{}).phase))) poll();
+    function poll(){
+      stopPoll(); let n=0, pending=false;
+      window.__wp=setInterval(async()=>{
+        if(!gate||!c.isConnected||++n>225){ stopPoll(); return; }
+        if(pending) return;
+        pending=true;
+        const s2=await J('/api/ai/status?fresh=1').catch(()=>null);
+        pending=false;
+        if(c.isConnected&&s2&&JSON.stringify([s2.status,s2.setup])!==JSON.stringify([st.status,st.setup])){
+          stopPoll(); wizard(2,s2,opts);
+        }
+      },4000);
+    }
     return;
   }
   if(step===3){

@@ -1002,7 +1002,13 @@ def _run_agent(who, prompt, work, edit=False, images=None, on_event=None, timeou
     outfile = str(Path(work) / f".studio_{who}_{os.getpid()}_{threading.get_ident()}.txt")
     cmd, stdin = _cmd(who, prompt, work, edit, images, outfile)
     extra = osutil.no_window(console=True) if osutil.WIN else {"start_new_session": True}
-    p = subprocess.Popen(cmd, cwd=str(work), env=_env(), stdin=subprocess.PIPE if stdin else subprocess.DEVNULL,
+    env = _env()
+    if who == "codex":
+        env.pop("OPENAI_API_KEY", None)
+        env.pop("CODEX_API_KEY", None)
+    elif who == "gemini":
+        env.pop("GEMINI_API_KEY", None)
+    p = subprocess.Popen(cmd, cwd=str(work), env=env, stdin=subprocess.PIPE if stdin else subprocess.DEVNULL,
                          stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, bufsize=1,
                          encoding="utf-8", errors="replace", **extra)
 
