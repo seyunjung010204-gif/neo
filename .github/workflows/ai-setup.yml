@@ -5,12 +5,16 @@ on:
     paths:
       - neo_ai_setup.py
       - neo_gemini_helper.py
+      - neo_coding_exam.py
       - providers.py
       - server.py
       - cloud.py
       - onboard.js
       - index.html
+      - workspace.js
+      - prefs.js
       - tests/test_ai_setup.py
+      - tests/test_coding_exam.py
       - .github/workflows/ai-setup.yml
   workflow_dispatch:
 
@@ -32,7 +36,9 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
-      - name: Check Python syntax and run offline mocks
+      - name: Check Python syntax and run AI setup mocks
         run: |
-          python -m py_compile neo_ai_setup.py neo_gemini_helper.py providers.py server.py cloud.py
+          python -m py_compile neo_ai_setup.py neo_gemini_helper.py neo_coding_exam.py providers.py server.py cloud.py
           python -m unittest discover -s tests -p test_ai_setup.py -v
+      - name: Test coding exam and Docker settings offline
+        run: python -m unittest discover -s tests -p test_coding_exam.py -v
