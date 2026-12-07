@@ -878,6 +878,7 @@ import providers
 import tempfile
 import neo_coding_exam
 import neo_gemini_helper
+import neo_team
 import updater
 import devserver
 import appdb
@@ -1271,6 +1272,31 @@ def eco_on():
         return bool(json.loads(cloud.SETTINGS.read_text(encoding="utf-8")).get("eco"))
     except Exception:
         return False
+
+
+def conductor_on():
+    """지휘자 모드: 메인 AI가 스스로 판단해 필요할 때만 팀원에게 묻는다. 기본은 꺼짐(Full/Eco Nexus)."""
+    try:
+        return bool(json.loads(cloud.SETTINGS.read_text(encoding="utf-8")).get("conductor"))
+    except Exception:
+        return False
+
+
+CODEX_MCP_NOTE = ("지휘자 모드 안내 · ChatGPT(Codex)는 팀원 도구를 자기 샌드박스 밖에서 실행해요 (공식 문서로는 확인하지 못했어요). "
+                  "팀원 도구가 실패하면 Nexus로 바꿔 이어서 해요")
+
+
+def conductor_plan(main_setting, lead, staff):
+    """지휘자 모드로 갈지 → (True, "") 또는 (False, Nexus로 돌아가는 이유)."""
+    if main_setting == "auto":
+        return False, "지휘자 모드는 메인 AI를 직접 골랐을 때만 써요 (지금은 자동) · 이번에는 Nexus로 진행해요"
+    if lead == "gemini":
+        return False, "Gemini는 아직 지휘자를 맡을 수 없어요 · 이번에는 Nexus로 진행해요"
+    if lead not in ("claude", "codex"):
+        return False, "이 AI는 지휘자를 맡을 수 없어요 · 이번에는 Nexus로 진행해요"
+    if not staff:
+        return False, "물어볼 팀원이 없어요 · 이번에는 Nexus로 진행해요"
+    return True, ""
 
 
 ROLE_ORDER = {"code": ["codex", "claude", "gemini", "liner"], "task": ["codex", "claude", "gemini", "liner"],
@@ -1756,6 +1782,52 @@ class CloudRun:
         self.emit({"message": {"role": "assistant", "content": text}})
         self.answered = True
 
+    def _run_conductor(self, lead, staff, task, ctx, hist, text, imgs, images):
+        """지휘자 모드 한 번. 메인 AI 하나만 실행하고, 팀원에게는 메인이 neo_team 도구로 직접 묻는다.
+        성공하면 True. 실패하면 False → 호출한 쪽이 같은 요청을 Nexus로 이어서 처리한다."""
+        if swap_badge(lead):
+            self.emit({"badge": swap_badge(lead)})
+        if lead == "codex":
+            self.emit({"badge": CODEX_MCP_NOTE})
+        self.emit({"badge": f"Nexus 지휘자 · 메인 {cloud.NAMES[lead]}가 필요할 때 " + ", ".join(cloud.NAMES[w] for w in staff) + "에게 물어요"})
+        edit = task != "chat"
+        if edit:
+            guide = GUIDE[task].format(toolkit=TOOLKIT, skill=HOME / ".claude-local/skills/office-files/SKILL.md")
+            prompt = EXEC_PROMPT.format(ctx=ctx, work=self.work, name=cloud.NAMES[lead], hist=hist, text=text,
+                                        imgs=imgs, advice="", guide=guide)
+            before = snapshot(self.work)
+        else:
+            prompt = ASK_PROMPT.format(ctx=ctx, name=cloud.NAMES[lead], others="없음", strength=cloud.STRENGTH[lead],
+                                       hist=hist, text=text, imgs=imgs).replace("다른 AI(없음)와 함께 사용자 질문에 대한 짧은 회의에 참여한다. ", "")
+        key_file = cloud.gemini_key_file() if "gemini" in staff else None
+        cx = cloud.OV.set(dict(cloud.OV.get() or {}, conductor={"staff": list(staff), "key_file": key_file}))
+        try:
+            out, ok = self.agent(lead, "지휘", prompt, edit=edit, stream=not edit, timeout=1800 if edit else 600, images=images)
+        finally:
+            cloud.OV.reset(cx)
+            if key_file:
+                try:
+                    os.remove(key_file)
+                except OSError:
+                    pass
+        if not ok:
+            if self.stop.is_set() or getattr(self, "offline", False):
+                return True
+            if not edit:
+                self.emit({"replace": ""})
+            self.emit({"badge": f"지휘자 모드가 {self.why.get(lead, '응답 실패')}로 멈춰서 Nexus로 이어서 해요"})
+            return False
+        if edit:
+            after = snapshot(self.work)
+            changed = [f for f, t in after.items() if before.get(f) != t and not Path(f).name.startswith(".studio_")]
+            files = [file_entry(f, self.work) for f in changed[:20]]
+            if files:
+                self.emit({"tool_start": {"id": "files", "name": "files", "args": {}}})
+                self.emit({"tool_end": {"id": "files", "name": "files", "output": f"{len(files)}개 파일", "files": files}})
+            self.emit({"message": {"role": "assistant", "content": out}})
+        self.answered = True
+        return True
+
     def _run(self):
         d = self.d
         if d.get("coding_exam") is not None:
@@ -1872,6 +1944,15 @@ class CloudRun:
                     self.emit({"badge": "Gemini 팀원 대기 · Google AI Studio API 키가 필요해요"})
         label = "Nexus 회의" if len(members) > 1 else cloud.NAMES[members[0]]
         self.emit({"badge": f"온라인 · {label}" + ("" if task == "chat" else " · " + {"code": "코드 작업", "doc": "문서 파일", "paper": "논문·보고서", "image": "이미지 생성", "task": "파일 작업"}[task])})
+
+        if self.target == "meeting" and conductor_on() and not exam:
+            main_setting = requested if isinstance(requested, str) else (lead_cfg().get(task) or lead_cfg().get("all") or "auto")
+            staff = [w for w in members if w in ("claude", "codex") and w != lead] + (["gemini"] if self.gemini_api_helper else [])
+            go, why = conductor_plan(main_setting, lead, staff)
+            if not go:
+                self.emit({"badge": why})
+            elif self._run_conductor(lead, staff, task, ctx, hist, text, imgs, images):
+                return
 
         if task == "chat":
             if len(members) == 1:
@@ -2124,7 +2205,7 @@ class H(BaseHTTPRequestHandler):
                 "current": {w: {"model": cloud.model_of(w), "effort": (st.get("effort") or {}).get(w, "auto")} for w in providers.ORDER},
                 "lead": st.get("lead") or {}, "main_state": main_state(), "lead_auto": {t: pick_lead([w for w in providers.ORDER if cloud.available().get(w)] or ["claude"], t)
                                                            for t in ("code", "doc", "paper", "chat")},
-                "assistant_name": st.get("assistant_name") or "Neo", "agent_browser": bool(st.get("agent_browser")), "fact_check": st.get("fact_check", True) is not False, "eco": bool(st.get("eco")),
+                "assistant_name": st.get("assistant_name") or "Neo", "agent_browser": bool(st.get("agent_browser")), "fact_check": st.get("fact_check", True) is not False, "eco": bool(st.get("eco")), "conductor": bool(st.get("conductor")),
                 "os": "windows" if osutil.WIN else "mac" if osutil.MAC else "linux"})
         if p == "/api/local/catalog":
             hw = providers.hardware()
@@ -2857,6 +2938,20 @@ class H(BaseHTTPRequestHandler):
                     return self.send_json({"error": str(error)})
                 except (OSError, subprocess.TimeoutExpired):
                     return self.send_json({"error": "도구 실행에 실패했거나 시험 시간이 초과됐어요."})
+            if act == "team-check":
+                # 지휘자 모드의 팀원 연결 확인: 사용자가 버튼을 눌렀을 때만 팀원마다 시험 문장 하나를 보낸다
+                def one(w):
+                    b_ = providers.bin_of(w) if w != "gemini" else None
+                    try:
+                        return neo_team.check(w, providers.launch(b_) if b_ else None, cloud.model_of(w) if w != "gemini" else "")
+                    except Exception as error:  # noqa: BLE001
+                        return {"who": w, "name": cloud.NAMES[w], "binary": "", "login": "", "logged_in": False, "model": "",
+                                "result": "error", "reply": neo_team.scrub(error)}
+                import concurrent.futures
+                ws = [w for w in ("claude", "codex", "gemini") if w in providers.chosen()]
+                with concurrent.futures.ThreadPoolExecutor(max_workers=3) as pool:
+                    rows = list(pool.map(one, ws))
+                return self.send_json({"ok": True, "rows": rows})
             if act == "liner-login":
                 return self.send_json(providers.liner_login(b.get("who")))
             if act == "liner":
@@ -2890,6 +2985,8 @@ class H(BaseHTTPRequestHandler):
                     st["fact_check"] = bool(b["fact_check"])
                 if "eco" in b:
                     st["eco"] = bool(b["eco"])
+                if "conductor" in b:
+                    st["conductor"] = bool(b["conductor"])
                 cloud.SETTINGS.write_text(json.dumps(st, ensure_ascii=False, indent=1), encoding="utf-8")
                 account.push_settings()
                 return self.send_json({"ok": True})
