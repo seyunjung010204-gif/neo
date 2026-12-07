@@ -36,3 +36,7 @@ PPT · 보고서 · PDF · 논문 · 코드를 만들고, 인터넷이 끊기면
 ## 개발
 
 `python3 server.py` → http://localhost:8787 · 설치 파일은 `v1.2.3` 같은 태그를 올리면 GitHub Actions가 자동으로 만들어요.
+
+## 라이선스
+
+[MIT License](LICENSE)
