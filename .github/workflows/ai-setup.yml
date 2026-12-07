@@ -6,6 +6,8 @@ on:
       - neo_ai_setup.py
       - neo_gemini_helper.py
       - neo_coding_exam.py
+      - neo_team.py
+      - tools/bench_conductor.py
       - providers.py
       - server.py
       - cloud.py
@@ -15,6 +17,7 @@ on:
       - prefs.js
       - tests/test_ai_setup.py
       - tests/test_coding_exam.py
+      - tests/test_conductor.py
       - .github/workflows/ai-setup.yml
   workflow_dispatch:
 
@@ -38,7 +41,9 @@ jobs:
           python-version: '3.12'
       - name: Check Python syntax and run AI setup mocks
         run: |
-          python -m py_compile neo_ai_setup.py neo_gemini_helper.py neo_coding_exam.py providers.py server.py cloud.py
+          python -m py_compile neo_ai_setup.py neo_gemini_helper.py neo_coding_exam.py neo_team.py providers.py server.py cloud.py tools/bench_conductor.py
           python -m unittest discover -s tests -p test_ai_setup.py -v
       - name: Test coding exam and Docker settings offline
         run: python -m unittest discover -s tests -p test_coding_exam.py -v
+      - name: Test Nexus conductor mode offline
+        run: python -m unittest discover -s tests -p test_conductor.py -v
