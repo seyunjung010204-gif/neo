@@ -120,7 +120,7 @@ def kill_tree(proc, platform=None, runner=subprocess.run, killpg=None):
             runner(["taskkill", "/T", "/F", "/PID", str(proc.pid)], capture_output=True, timeout=10,
                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         else:
-            (killpg or os.killpg)(proc.pid, signal.SIGKILL)
+            (killpg or os.killpg)(proc.pid, getattr(signal, "SIGKILL", 9))
     except (OSError, subprocess.SubprocessError):
         pass
     try:

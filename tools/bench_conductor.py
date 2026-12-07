@@ -112,6 +112,10 @@ def main(argv=None):
     ap.add_argument("--out", default="")
     ap.add_argument("--yes", action="store_true", help="실제 AI 호출과 구독 사용량 차감에 동의")
     a = ap.parse_args(argv)
+    try:                       # 윈도우 콘솔 기본 인코딩(cp1252 등)에서도 한글 안내가 깨지지 않게
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    except (AttributeError, ValueError):
+        pass
     if os.environ.get("CI") or os.environ.get("GITHUB_ACTIONS"):
         print("CI 환경에서는 실행하지 않아요 (실제 AI를 호출하는 벤치마크예요).")
         return 2
