@@ -46,10 +46,13 @@ def connect_command():
 
 
 def _run(cmd, cwd=None, timeout=120):
-    r = subprocess.run(cmd, cwd=cwd, env=_env(), capture_output=True, text=True, timeout=timeout)
+    # gh·git은 UTF-8로 출력한다. 인코딩을 정하지 않으면 한국어 Windows는 cp949로 읽다가
+    # 한글·이모지에서 디코딩이 실패하고 stdout이 None이 된다.
+    r = subprocess.run(cmd, cwd=cwd, env=_env(), capture_output=True, text=True,
+                       encoding="utf-8", errors="replace", timeout=timeout)
     if r.returncode:
-        raise RuntimeError((r.stderr or r.stdout).strip()[:400])
-    return r.stdout.strip()
+        raise RuntimeError((r.stderr or r.stdout or "").strip()[:400])
+    return (r.stdout or "").strip()
 
 
 def _state():
@@ -130,7 +133,8 @@ def github_push(work, name, private=True, message=None):
         _run(["git", "commit", "-q", "-m", message], cwd=work)
     elif not subprocess.run(["git", "rev-parse", "--verify", "HEAD"], cwd=work, env=_env(), capture_output=True).returncode == 0:
         raise RuntimeError("올릴 변경 사항이 없습니다")
-    remote = subprocess.run(["git", "remote", "get-url", "origin"], cwd=work, env=_env(), capture_output=True, text=True).stdout.strip()
+    remote = subprocess.run(["git", "remote", "get-url", "origin"], cwd=work, env=_env(), capture_output=True, text=True,
+                            encoding="utf-8", errors="replace").stdout.strip()
     if remote:
         branch = _run(["git", "rev-parse", "--abbrev-ref", "HEAD"], cwd=work)
         _run(["git", "push", "-u", "origin", branch], cwd=work, timeout=180)
