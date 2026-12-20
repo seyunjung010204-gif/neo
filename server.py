@@ -1376,6 +1376,11 @@ def exhausted(who):
     return False, None
 
 
+def gemini_api_only():
+    """Antigravity 로그인을 쓸 수 없고 GEMINI_API_KEY 만 있을 때만 API 로 Gemini 를 부른다."""
+    return neo_gemini_helper.configured() and not providers.status("gemini", quick=True).get("ready")
+
+
 def clean_leads(v):
     """채팅·프로젝트에 따로 정한 메인·백업 AI → {"all","sub"}. 정한 게 없거나 잘못됐으면 None(기본 설정을 따른다)."""
     if not isinstance(v, dict):
@@ -1532,7 +1537,7 @@ class CloudRun:
         try:
             exam = bool((cloud.OV.get() or {}).get("coding_exam"))
             api_role = role in ("의견", "자료 조사", "설계")
-            if who == "gemini" and exam:
+            if who == "gemini" and exam and gemini_api_only():
                 out, model = neo_gemini_helper.answer(prompt, stop, timeout)
                 on("step", f"Gemini API · {model}")
             elif who == "gemini" and self.gemini_api_helper and api_role:
@@ -1703,7 +1708,7 @@ class CloudRun:
             if who not in chosen or who not in ("claude", "codex", "gemini") or cloud.cooling(who):
                 return False
             if who == "gemini":
-                return neo_gemini_helper.configured()
+                return providers.status(who, quick=True).get("ready") or neo_gemini_helper.configured()
             return providers.status(who, quick=True).get("ready")
 
         main = None
@@ -1862,14 +1867,12 @@ class CloudRun:
         lead = requested if requested in members and (task == "chat" or cloud.can_edit(requested)) else pick_lead(members, task)
         if self.target == "meeting" and lead != "gemini":
             chosen_team = set(w for w in team if isinstance(w, str)) if isinstance(team, list) else set(providers.chosen())
-            if "gemini" in chosen_team and "gemini" in providers.chosen():
-                self.gemini_api_helper = True  # never use the Google account as the API teammate
+            # Gemini 팀원은 Antigravity(agy) 계정 로그인이 기본. API 키는 agy 를 못 쓸 때만 대신 쓴다.
+            if ("gemini" in chosen_team and "gemini" in providers.chosen() and not av.get("gemini")
+                    and neo_gemini_helper.configured()):
+                self.gemini_api_helper = True
                 self.team_request = text
-                members = [w for w in members if w != "gemini"]
-                if neo_gemini_helper.configured():
-                    members.append("gemini")
-                else:
-                    self.emit({"badge": "Gemini 팀원 대기 · Google AI Studio API 키가 필요해요"})
+                members = [w for w in members if w != "gemini"] + ["gemini"]
         label = "Nexus 회의" if len(members) > 1 else cloud.NAMES[members[0]]
         self.emit({"badge": f"온라인 · {label}" + ("" if task == "chat" else " · " + {"code": "코드 작업", "doc": "문서 파일", "paper": "논문·보고서", "image": "이미지 생성", "task": "파일 작업"}[task])})
 
@@ -2856,6 +2859,12 @@ class H(BaseHTTPRequestHandler):
                 try:
                     if who != "gemini":
                         return self.send_json(providers.AI_SETUP.account_probe(who, neo_gemini_helper.PROBE_PROMPT))
+                    if providers.status("gemini", quick=True).get("ready"):
+                        with tempfile.TemporaryDirectory(prefix="neo-ai-probe-") as tmp:
+                            reply = cloud.run_agent("gemini", neo_gemini_helper.PROBE_PROMPT, tmp, timeout=90, stop=threading.Event())
+                        if "연결 확인" not in (reply or ""):
+                            return self.send_json({"error": "Antigravity로 보낸 시험 질문에 예상한 답이 오지 않았어요."})
+                        return self.send_json({"ok": True, "reply": "연결 확인", "model": "Antigravity"})
                     reply, model = neo_gemini_helper.answer(neo_gemini_helper.PROBE_PROMPT)
                     if reply.strip(" .!\"'") != "연결 확인":
                         return self.send_json({"error": "시험 응답이 예상한 문장과 달라요."})

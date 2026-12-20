@@ -186,8 +186,7 @@ async function wizard(step, st, opts){
         <span class="${s.ready||s.login_any?'ok':''}">${a.kind==='api'?(s.login_any?'라이너 계정 로그인됨 · Claude·GPT가 라이너 논문 검색을 써요'+(s.ready?' · API 키도 있음':''):s.ready?'API 키로 연결됨':'라이너 계정으로 로그인하거나 API 키를 넣어 주세요'):s.ready?'연결됨 · '+esc(s.plan_label)+(s.plan==='google'?'':' 요금제'):s.installed?'아직 연결 안 됨':'설치 필요'}</span>
         ${showJob?`<p aria-live="polite">${esc(job.message)}</p>`:s.note?`<p class="warn">${esc(s.note)}</p>`:''}
         ${showJob&&job.help&&['login_needed','login_failed','install_failed','checking_login'].includes(job.phase)?`<a href="${esc(job.help)}" target="_blank" rel="noopener noreferrer">공식 안내</a>`:''}
-        ${checkedGemini?`<p>Gemini를 팀원으로 쓸 때는 Google AI Studio 키를 사용해요. ${st.gemini_team_key?'키 설정을 찾았어요.':'NEO 실행 환경에 GEMINI_API_KEY를 설정해 주세요.'}</p>`:''}
-        ${(checkedGemini&&st.gemini_team_key||['claude','codex'].includes(id)&&s.ready)?`<button class="g-btn sm" data-ai-test="${id}">한 문장 연결 시험</button> <span data-test-result="${id}" aria-live="polite"></span>`:''}
+        ${(checkedGemini&&(s.ready||st.gemini_team_key)||['claude','codex'].includes(id)&&s.ready)?`<button class="g-btn sm" data-ai-test="${id}">한 문장 연결 시험</button> <span data-test-result="${id}" aria-live="polite"></span>`:''}
         ${s.ready&&models?`<p>쓸 수 있는 모델: ${esc(models)}</p>`:''}</div>${act}</div>`; }).join('');
     c=card(`${dots}<h2>각 AI에 본인 계정으로 로그인해 주세요</h2>
       <p class="g-sub">버튼을 누르면 각 회사의 공식 로그인 창이 열려요. NEO는 비밀번호를 보거나 저장하지 않아요. 로그인을 마치면 이 화면이 저절로 바뀌어요.</p>
