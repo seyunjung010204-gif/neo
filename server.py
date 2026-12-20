@@ -2727,6 +2727,13 @@ class H(BaseHTTPRequestHandler):
         if self.path == "/api/sections":
             meta.sections_save(self.body().get("sections") or [])
             return self.send_json({"ok": True})
+        if self.path == "/api/github/connect":
+            cmd, install = publish.connect_command()
+            if not cmd:
+                osutil.open_url("https://cli.github.com/")
+                return self.send_json({"ok": False, "error": "GitHub 도구(gh) 설치 페이지를 열었어요. 설치한 뒤 다시 눌러 주세요."})
+            providers.open_terminal(cmd, "GitHub 연결")
+            return self.send_json({"ok": True, "install": install})
         if self.path == "/api/github/clone":
             return self.send_json(meta.github_clone(self.body().get("repo", "")))
         if self.path == "/api/remote":

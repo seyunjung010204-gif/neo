@@ -369,7 +369,7 @@ def github_repos():
     import publish
     gh = publish._gh()
     if not gh:
-        return {"ok": False, "error": "GitHub CLI(gh)가 없어요. 설정 → 위치·지도·연결에서 GitHub를 먼저 연결해 주세요."}
+        return {"ok": False, "error": "GitHub 도구(gh)가 없어요. ⚙ 설정 → GitHub 줄의 [연결]을 눌러 주세요."}
     try:
         raw = publish._run([gh, "repo", "list", "--limit", "60", "--json", "nameWithOwner,description,isPrivate,updatedAt"], timeout=30)
         return {"ok": True, "repos": json.loads(raw or "[]")}

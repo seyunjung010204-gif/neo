@@ -942,7 +942,7 @@ body.has-art #app{margin-right:min(46vw,720px)}
   <div class="spage" data-pg="conn" data-title="위치 · 지도 · 연결">
   <div class="opt"><span>내 위치<br><small style="color:var(--text2,#888);font-size:12px">비워두면 자동 · 다른 곳 기준으로 볼 때만 입력</small></span><input id="cityIn" placeholder="자동" style="width:170px;height:28px;border-radius:7px;border:.5px solid var(--line,rgba(0,0,0,.2));padding:0 8px;background:var(--fill2);color:var(--text);font-size:13px"></div>
   <div class="opt"><span>네이버 지도·장소 검색·TMAP 대중교통<br><small id="shHint" style="color:var(--text2,#888);font-size:12px">확인 중…</small></span><span id="shDot" style="font-size:13px"></span></div>
-  <div class="opt admin-only"><span>GitHub<br><small id="ghHint" style="color:var(--text2,#888);font-size:12px">확인 중…</small></span><button class="msel" id="ghCheck" style="width:auto;padding:0 10px">다시 확인</button></div>
+  <div class="opt admin-only"><span>GitHub<br><small id="ghHint" style="color:var(--text2,#888);font-size:12px">확인 중…</small></span><span style="display:flex;gap:6px"><button class="msel" id="ghConnect" style="width:auto;padding:0 10px;display:none">연결</button><button class="msel" id="ghCheck" style="width:auto;padding:0 10px">다시 확인</button></span></div>
   <div class="opt admin-only"><span>Supabase 토큰<br><small style="color:var(--text2,#888);font-size:12px">만든 앱에 인터넷 DB 연결 · supabase.com → Account → Access Tokens</small></span><input id="sbTok" type="password" placeholder="입력 안 됨" autocomplete="off" style="width:170px;height:28px;border-radius:7px;border:.5px solid var(--line,rgba(0,0,0,.2));padding:0 8px;background:var(--fill2);color:var(--text);font-size:13px"></div>
   <div class="opt admin-only"><span>Vercel 토큰<br><small style="color:var(--text2,#888);font-size:12px">웹사이트 공개용 · vercel.com → Settings → Tokens</small></span><input id="vcTok" type="password" placeholder="입력 안 됨" autocomplete="off" style="width:170px;height:28px;border-radius:7px;border:.5px solid var(--line,rgba(0,0,0,.2));padding:0 8px;background:var(--fill2);color:var(--text);font-size:13px"></div>
   <div class="opt admin-only"><span>TMAP 앱 키 (대중교통)<br><small id="tmHint" style="color:var(--text2,#888);font-size:12px">버스·지하철 길찾기 · SK Open API</small></span><input id="tmKey" type="password" placeholder="입력 안 됨" autocomplete="off" style="width:170px;height:28px;border-radius:7px;border:.5px solid var(--line,rgba(0,0,0,.2));padding:0 8px;background:var(--fill2);color:var(--text);font-size:13px"></div>
@@ -1830,7 +1830,12 @@ function initModelSel(){ return api('/api/settings').then(r=>r.json()).then(x=>{
   $('#alwaysMeet').checked=!!x.always_meeting; $('#alwaysMeet').onchange=()=>api('/api/settings',{method:'POST',body:JSON.stringify({always_meeting:$('#alwaysMeet').checked})}); }).catch(()=>{}); }
 initModelSel();
 api('/api/settings').then(r=>r.json()).then(x=>{ $('#nvId').value=x.naver_id||''; $('#nvSec').placeholder=x.naver_secret_set?'저장됨 (바꾸려면 입력)':'입력 안 됨'; }).catch(()=>{});
-async function ghStatus(){ try{ const r=await (await api('/api/publish/status')).json(); $('#ghHint').innerHTML=r.github_user?('로그인됨: <b>'+esc(r.github_user)+'</b>'):(r.gh_installed?'로그인 필요 · 터미널에서 <code>gh auth login</code> 한 번 실행':'GitHub 도구(gh)가 없어요'); }catch(e){} }
+async function ghStatus(){ try{ const r=await (await api('/api/publish/status')).json(); $('#ghConnect').style.display=r.github_user?'none':''; $('#ghConnect').textContent=r.gh_installed?'로그인':'설치하고 연결';
+  $('#ghHint').innerHTML=r.github_user?('로그인됨: <b>'+esc(r.github_user)+'</b>'):(r.gh_installed?'이 컴퓨터에서 GitHub 로그인이 필요해요':'이 컴퓨터에 GitHub 도구(gh)가 없어요')+'<br>GitHub 로그인은 컴퓨터마다 따로 해요'; }catch(e){} }
+$('#ghConnect').onclick=async()=>{ const r=await (await api('/api/github/connect',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'})).json().catch(()=>({}));
+  if(!r.ok){ toast(r.error||'연결 창을 못 열었어요'); return; }
+  toast(r.install?'터미널에서 설치를 승인하고, 이어서 브라우저로 GitHub 로그인을 마쳐 주세요':'터미널 안내대로 브라우저에서 GitHub 로그인을 마쳐 주세요');
+  let n=0; const t=setInterval(async()=>{ n++; await ghStatus(); if($('#ghConnect').style.display==='none'||n>60) clearInterval(t); },5000); };
 $('#ghCheck').onclick=ghStatus;
 api('/api/settings').then(r=>r.json()).then(x=>{ $('#sbTok').placeholder=x.supabase_set?'저장됨 (바꾸려면 입력)':'입력 안 됨'; }).catch(()=>{});
 $('#sbTok').onchange=async()=>{ const v=$('#sbTok').value.trim(); await api('/api/settings',{method:'POST',body:JSON.stringify({supabase:{token:v}})}); $('#sbTok').value=''; $('#sbTok').placeholder=v?'저장됨 (바꾸려면 입력)':'입력 안 됨'; toast(v?'Supabase 토큰을 저장했어요':'Supabase 토큰을 지웠어요'); };

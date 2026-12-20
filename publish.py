@@ -17,13 +17,32 @@ GITIGNORE = "node_modules/\n.venv/\nvenv/\n__pycache__/\n.DS_Store\n.env\n.env.*
 
 
 def _gh():
-    return shutil.which("gh") or next((p for p in ("/opt/homebrew/bin/gh", "/usr/local/bin/gh") if os.path.exists(p)), None)
+    # 윈도우: winget/설치 프로그램은 Program Files 나 사용자 폴더에 넣고, NEO 가 켜진 뒤 설치하면 PATH 에 아직 없다
+    la = os.environ.get("LOCALAPPDATA", "")
+    pf = os.environ.get("PROGRAMFILES", r"C:\Program Files")
+    return osutil.which("gh", "/opt/homebrew/bin/gh", "/usr/local/bin/gh",
+                        os.path.join(pf, "GitHub CLI", "gh.exe"), os.path.join(la, "Programs", "GitHub CLI", "gh.exe"),
+                        os.path.join(la, "Microsoft", "WinGet", "Links", "gh.exe"))
 
 
 def _env():
-    e = dict(os.environ, GH_PROMPT_DISABLED="1", GIT_TERMINAL_PROMPT="0")
-    e["PATH"] = "/opt/homebrew/bin:/usr/local/bin:" + e.get("PATH", "/usr/bin:/bin")
-    return e
+    return osutil.env_path(dict(os.environ, GH_PROMPT_DISABLED="1", GIT_TERMINAL_PROMPT="0"))
+
+
+def connect_command():
+    """GitHub 연결용 터미널 명령. 설치 동의와 로그인은 사용자가 터미널·브라우저에서 직접 한다."""
+    gh = _gh()
+    login = "auth login --web --git-protocol https --hostname github.com"
+    if gh:
+        return (f'& "{gh}" {login}' if osutil.WIN else f'"{gh}" {login}'), False
+    if osutil.WIN:
+        refresh = ("$env:Path = [Environment]::GetEnvironmentVariable('Path','Machine') + ';' + "
+                   "[Environment]::GetEnvironmentVariable('Path','User'); ")
+        return "winget install --id GitHub.cli -e --source winget; " + refresh + "gh " + login, True
+    brew = osutil.which("brew", "/opt/homebrew/bin/brew", "/usr/local/bin/brew")
+    if brew:
+        return f'"{brew}" install gh && gh {login}', True
+    return None, True
 
 
 def _run(cmd, cwd=None, timeout=120):
