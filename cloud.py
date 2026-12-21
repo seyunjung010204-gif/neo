@@ -895,6 +895,103 @@ def liner_on(who):
     return bool(ll["v"].get(who))
 
 
+# ------------------------------------------------------------------ 지휘자 모드 (메인 AI가 필요할 때 팀원에게 묻는다)
+CONDUCTOR_ROLE = {
+    "claude": ("# NEO 지휘자 모드\n"
+               "- 너는 NEO Nexus 팀의 메인 AI(지휘자)다. 작업은 네가 직접 하고 최종 답도 네가 쓴다.\n"
+               "- 다른 관점·검토·사실 확인이 실제로 도움이 될 때만 mcp__neo_team__ask_* 도구로 팀원에게 묻는다. 간단한 일은 혼자 끝낸다.\n"
+               "- 팀원은 파일을 볼 수 없다. 필요한 코드·내용은 질문에 직접 넣는다. 한 팀원에게 같은 질문을 반복하지 않는다.\n"
+               "- 팀원 답이 [오류]·[시간 초과]·[빈 답변]·[설정 필요]이면 그 팀원 없이 계속한다.\n"
+               "- 최종 답 끝에 누구에게 무엇을 물었는지 한 줄로 적는다 (묻지 않았으면 '팀원에게 묻지 않음')."),
+    "codex": ("NEO 지휘자 모드 (AGENTS.md 지침)\n"
+              "- 너는 NEO Nexus 팀의 메인 AI(지휘자)다. 작업은 네가 직접 하고 최종 답도 네가 쓴다.\n"
+              "- 다른 관점·검토·사실 확인이 실제로 도움이 될 때만 neo_team 의 ask_* 도구로 팀원에게 묻는다. 간단한 일은 혼자 끝낸다.\n"
+              "- 팀원은 파일을 볼 수 없다. 필요한 코드·내용은 질문에 직접 넣는다. 한 팀원에게 같은 질문을 반복하지 않는다.\n"
+              "- 팀원 답이 [오류]·[시간 초과]·[빈 답변]·[설정 필요]이면 그 팀원 없이 계속한다.\n"
+              "- 최종 답 끝에 누구에게 무엇을 물었는지 한 줄로 적는다 (묻지 않았으면 '팀원에게 묻지 않음')."),
+}
+TEAM_TOOL_TIMEOUT = 90       # 팀원 한 명 60초 + 여유
+
+
+def team_server(conductor, staff, key_file=None):
+    """neo_team.py 를 띄우는 MCP 서버 설정. 인자에는 키를 넣지 않는다 (Gemini 키는 한 번 읽고 지우는 임시 파일로)."""
+    cfg = {"conductor": conductor, "staff": {}}
+    for w in staff:
+        if w == "gemini":
+            cfg["staff"][w] = {}
+        elif w in ("claude", "codex") and BIN.get(w):
+            cfg["staff"][w] = {"launch": providers.launch(BIN[w]), "model": model_of(w)}
+    args = [str(Path(__file__).resolve().parent / "neo_team.py"), "--config", json.dumps(cfg, ensure_ascii=False)]
+    if key_file:
+        args += ["--key-file", str(key_file)]
+    return {"command": sys.executable, "args": args}
+
+
+def gemini_key_file():
+    """Gemini 팀원 키를 지휘자 CLI 환경에 두지 않고 neo_team 에만 넘기는 임시 파일 (권한 600, neo_team 이 읽자마자 지운다)."""
+    key = os.environ.get("GEMINI_API_KEY", "").strip()
+    if not key:
+        return None
+    import tempfile
+    fd, path = tempfile.mkstemp(prefix="neo-team-", suffix=".key")
+    try:
+        os.chmod(path, 0o600)
+    except OSError:
+        pass
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        f.write(key)
+    return path
+
+
+TEAM_ENV_VARS = ["HOME", "PATH", "USER", "LOGNAME", "LANG", "TMPDIR", "USERPROFILE", "APPDATA", "LOCALAPPDATA",
+                 "SystemRoot", "PROGRAMFILES", "TEMP", "TMP", "CLAUDE_CODE_GIT_BASH_PATH"]
+
+
+def conductor_args(who, server):
+    """지휘자 CLI에 붙일 인자: 팀원 MCP 서버 + 역할 지침. (Claude: --mcp-config 에 합친다, Codex: -c 설정)"""
+    if who == "codex":
+        n = "neo_team"
+        return ["-c", f"mcp_servers.{n}.command=" + json.dumps(server["command"]),
+                "-c", f"mcp_servers.{n}.args=" + json.dumps(server["args"], ensure_ascii=False),
+                "-c", f"mcp_servers.{n}.env_vars=" + json.dumps(TEAM_ENV_VARS),
+                "-c", f"mcp_servers.{n}.startup_timeout_sec=30",
+                "-c", f"mcp_servers.{n}.tool_timeout_sec={TEAM_TOOL_TIMEOUT}",
+                "-c", f"mcp_servers.{n}.required=true",          # 팀 서버가 안 뜨면 codex exec 가 오류로 끝난다 → NEO가 Nexus로 바꾼다
+                "-c", f'mcp_servers.{n}.default_tools_approval_mode="approve"',
+                "-c", "developer_instructions=" + json.dumps(CONDUCTOR_ROLE["codex"], ensure_ascii=False)]
+    if who == "claude":
+        return ["--append-system-prompt", CONDUCTOR_ROLE["claude"]]
+    raise ValueError(who)
+
+
+def conductor_cmd(who, base, team):
+    """기본 실행 명령(base)에 팀원 MCP 서버와 지휘자 역할 지침을 붙인다."""
+    c = list(base)
+    staff = [w for w in (team.get("staff") or []) if w != who]
+    server = team_server(who, staff, team.get("key_file"))
+    if who == "claude":
+        # 이미 붙은 NEO 도구(--mcp-config)와 팀원 서버를 하나의 설정으로 합친다
+        ms = {}
+        if "--mcp-config" in c:
+            i = c.index("--mcp-config")
+            ms = json.loads(c[i + 1]).get("mcpServers", {})
+            del c[i:i + 2]
+        ms["neo_team"] = server
+        c[c.index("--allowedTools") + 1] += "".join(f",mcp__neo_team__ask_{w}" for w in staff)
+        return c + ["--mcp-config", json.dumps({"mcpServers": ms}, ensure_ascii=False)] + conductor_args("claude", server)
+    if who == "codex":           # 마지막 '-'(표준 입력으로 질문) 앞에 넣는다
+        return c[:-1] + conductor_args("codex", server) + c[-1:]
+    raise ValueError(who)
+
+
+def _agent_cmd(who, prompt, work, edit, images, outfile):
+    c, stdin = _cmd(who, prompt, work, edit, images, outfile)
+    team = (OV.get() or {}).get("conductor")
+    if team and who in ("claude", "codex") and not (OV.get() or {}).get("coding_exam"):
+        c = conductor_cmd(who, c, team)
+    return c, stdin
+
+
 def _cmd(who, prompt, work, edit, images, outfile):
     if (OV.get() or {}).get("coding_exam"):
         binary = providers.launch(BIN[who])
@@ -1011,13 +1108,15 @@ def _run_agent(who, prompt, work, edit=False, images=None, on_event=None, timeou
         raise RuntimeError(f"{NAMES[who]} 명령줄 도구가 설치되어 있지 않습니다")
     on_event = on_event or (lambda *a: None)
     outfile = str(Path(work) / f".studio_{who}_{os.getpid()}_{threading.get_ident()}.txt")
-    cmd, stdin = _cmd(who, prompt, work, edit, images, outfile)
+    cmd, stdin = _agent_cmd(who, prompt, work, edit, images, outfile)
     extra = osutil.no_window(console=True) if osutil.WIN else {"start_new_session": True}
     env = _env()
     if who == "codex":
         env.pop("OPENAI_API_KEY", None)
         env.pop("CODEX_API_KEY", None)
     elif who == "gemini":
+        env.pop("GEMINI_API_KEY", None)
+    if (OV.get() or {}).get("conductor"):       # 지휘자 CLI 는 Gemini 키를 보지 않는다 (neo_team 만 임시 파일로 받는다)
         env.pop("GEMINI_API_KEY", None)
     p = subprocess.Popen(cmd, cwd=str(work), env=env, stdin=subprocess.PIPE if stdin else subprocess.DEVNULL,
                          stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, bufsize=1,
@@ -1121,6 +1220,8 @@ def _parse(who, e, texts, on_event, final):
                 on_event("step", f"웹 검색 · {str(it.get('query') or '')[:60]}")
             elif k == "command_execution":
                 on_event("step", f"실행 · {str(it.get('command') or '')[:70]}")
+            elif k == "mcp_tool_call" and it.get("server") == "neo_team":
+                on_event("step", team_step(it.get("tool", ""), it.get("arguments") or {}))
             elif k == "mcp_tool_call":
                 on_event("step", browser_step(it.get("tool", ""), it.get("arguments") or {}))
             elif k == "file_change":
@@ -1174,7 +1275,16 @@ def browser_step(tool, a):
             "db_sql": f"DB · {str(a.get('query', '')).strip().splitlines()[0][:60] if a.get('query') else 'SQL'}"}.get(tool, f"도구 · {tool}")
 
 
+def team_step(tool, a):
+    """지휘자가 팀원에게 묻는 단계 표시 (벤치마크가 AI 호출 수를 셀 때도 이 문구를 쓴다)."""
+    who = str(tool).rsplit("ask_", 1)[-1]
+    a = a if isinstance(a, dict) else {}
+    return f"팀원에게 질문 · {NAMES.get(who, who)} · {str(a.get('question', ''))[:50]}"
+
+
 def _claude_step(name, a):
+    if str(name).startswith("mcp__neo_team__"):
+        return team_step(name, a)
     if str(name).startswith(("mcp__neo_browser__", "mcp__neo_db__", "mcp__neo_computer__")):
         return browser_step(name, a)
     f = Path(a.get("file_path") or a.get("path") or "").name
